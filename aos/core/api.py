@@ -85,6 +85,7 @@ class Operation:
     plan: Callable
     roles: tuple[str, ...]
     event: str
+    result: type
     kind: str = "mutate"
     v: int = 1
     repair: bool = False

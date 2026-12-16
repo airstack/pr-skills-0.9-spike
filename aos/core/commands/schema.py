@@ -10,7 +10,7 @@ from ..contracts import schemas
 def schema(workspace, operation):
     """Print the bundled registry or a single operation's JSON schema.
 
-    Includes roles, events, hooks and provider bindings. Reads no fleet state.
+    Includes payloads, results, roles, events, hooks and provider bindings. Reads no fleet state.
 
     \b
     Example

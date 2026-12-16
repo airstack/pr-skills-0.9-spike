@@ -3,7 +3,7 @@
 Start with the [directive example](../README.md#follow-a-directive).
 Run `aos schema` for the current manifest, operations, hook bindings and
 wire types. Use `aos schema review.plan` to see just one payload, its
-allowed roles, event and retry rule. Both commands work without a database.
+result schema, allowed roles, event and retry rule. Both commands work without a database.
 
 ## Choose a provider
 
@@ -78,8 +78,10 @@ print(json.dumps(dict(aos=1, op="protocol.current", v=1,
   defaults to 2,000 with a 30,000 maximum. This bounds writer waits and
   checks planning time. It cannot interrupt arbitrary Python code.
 - Each reply has `aos`, `outcome`, `code`, a fresh UUID `trace`, `data`,
-  and nullable `rev` and `key`. Result data is currently an operation-specific
-  dictionary. The shared schema describes the envelope only.
+  and nullable `rev` and `key`. The registry publishes each operation's
+  successful data schema under `result`. Core validates planned results
+  before a commit. Empty reads return `empty` and an empty object.
+  Repair previews use the separate `Repair` schema.
 
 | Operation outcome | CLI exit | Caller action |
 | --- | --- | --- |

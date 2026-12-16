@@ -74,6 +74,7 @@ class Registry:
                     "repair": op.repair,
                     "replay": op.replay,
                     "payload": msgspec.json.schema(op.params),
+                    "result": msgspec.json.schema(op.result),
                 }
                 for name, op in self.operations.items()
             },

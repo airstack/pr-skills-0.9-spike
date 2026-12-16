@@ -19,6 +19,16 @@ class Verdict(Wire):
     verdict: Literal["approved", "blocked"]
 
 
+class Planned(Wire):
+    pr: Number
+    status: Literal["pending"]
+
+
+class Attested(Wire):
+    pr: Number
+    status: Literal["approved", "blocked"]
+
+
 def plan(ctx, p):
     key = f"review/{p.pr}"
     current = ctx.get(key) or {}
@@ -69,8 +79,13 @@ def attest(ctx, p):
 
 
 operations = (
-    Operation("review.plan", Plan, plan, ("owner",), "review.plan.created"),
+    Operation("review.plan", Plan, plan, ("owner",), "review.plan.created", Planned),
     Operation(
-        "review.attest", Verdict, attest, ("reviewer",), "review.verdict.recorded"
+        "review.attest",
+        Verdict,
+        attest,
+        ("reviewer",),
+        "review.verdict.recorded",
+        Attested,
     ),
 )

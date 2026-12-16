@@ -9,7 +9,7 @@ class Send(Wire):
     message: Name
 
 
-class Read(Wire):
+class MessageRef(Wire):
     message: Name
 
 
@@ -39,6 +39,6 @@ def read(ctx, p):
 
 roles = ("director", "owner", "coordinator", "implementer", "reviewer", "merger")
 operations = (
-    Operation("inbox.send", Send, send, roles, "inbox.message.created"),
-    Operation("inbox.read", Read, read, roles, "inbox.message.read"),
+    Operation("inbox.send", Send, send, roles, "inbox.message.created", MessageRef),
+    Operation("inbox.read", MessageRef, read, roles, "inbox.message.read", MessageRef),
 )

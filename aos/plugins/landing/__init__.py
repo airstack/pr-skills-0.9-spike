@@ -2,7 +2,7 @@
 
 from aos.core.api import Operation
 
-from . import inputs, rules
+from . import inputs, outputs, rules
 
 operations = (
     Operation(
@@ -11,6 +11,7 @@ operations = (
         rules.enqueue,
         ("owner",),
         "landing.queue.enqueued",
+        outputs.Enqueued,
     ),
     Operation(
         "landing.claim",
@@ -18,6 +19,7 @@ operations = (
         rules.claim,
         ("director",),
         "landing.lease.activated",
+        outputs.Granted,
         replay="verify",
     ),
     Operation(
@@ -26,6 +28,7 @@ operations = (
         rules.begin,
         ("merger",),
         "landing.merge.prepared",
+        outputs.Begun,
     ),
     Operation(
         "landing.reconcile",
@@ -33,6 +36,7 @@ operations = (
         rules.reconcile,
         ("director", "operator"),
         "landing.merge.reconciled",
+        outputs.Reconciled,
         repair=True,
     ),
 )

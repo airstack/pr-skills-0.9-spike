@@ -1,0 +1,28 @@
+"""Public data returned by the landing operations."""
+
+from typing import Literal
+
+from aos.core.api import Name, Wire
+from aos.core.types import Number
+
+
+class Enqueued(Wire):
+    pr: Number
+    root: Name
+
+
+class Granted(Wire):
+    generation: Number
+    duration_ms: Number
+
+
+class Begun(Wire):
+    pr: Number
+    generation: Number
+    phase: Literal["uncertain"]
+
+
+class Reconciled(Wire):
+    pr: Number
+    outcome: Literal["merged", "open"]
+    generation: Number

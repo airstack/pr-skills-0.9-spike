@@ -153,11 +153,19 @@ class Authority:
                 if ctx.revision(name) != rev:
                     raise Conflict
             result = op.plan(ctx, params)
+            if monotonic() >= deadline:
+                raise TimeoutError
+            if op.kind == "read" and result == {} and not ctx.changes and not ctx.wakes:
+                return Result("empty", "empty", trace, {})
+            try:
+                msgspec.convert(result, op.result)
+            except msgspec.ValidationError:
+                return Result("error", "invalid_plugin_result", trace, {})
             for hook in self.registry.hooks:
                 if hook.matches(op.event):
                     changes = ctx.changes.copy()
                     wakes = ctx.wakes.copy()
-                    hook.run(ctx, op, params, result)
+                    hook.run(ctx, op, params, result.copy())
                     if ctx.changes != changes or (
                         hook.mode == "check" and ctx.wakes != wakes
                     ):

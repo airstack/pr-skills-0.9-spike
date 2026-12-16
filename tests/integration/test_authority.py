@@ -127,3 +127,53 @@ class Fleet(unittest.TestCase):
         new = other.store.wait("seat/r2", other.caller)
         self.assertEqual(new.signal.subject, "review/7")
         self.assertNotEqual(old.id, new.id)
+
+    def test_alternate_board_cannot_commit_a_bad_result(self):
+        from dataclasses import replace
+        from unittest.mock import patch
+
+        from aos import bundle
+        from aos.core.api import encode
+
+        def broken(ctx, params):
+            ctx.put("board/demo", {"lane": params.lane})
+            return {"order": "demo", "unexpected": True}
+
+        board = bundle.registry().plugins["board"]
+        alternate = replace(
+            board,
+            id="test-board",
+            operations=(
+                replace(board.operations[0], plan=broken),
+                *board.operations[1:],
+            ),
+        )
+        config = bundle.registry().describe()["config"]
+        config["slots"]["board"] = alternate.id
+        raw = encode(config)
+        self.addCleanup(bundle.registry.cache_clear)
+        with patch.object(bundle, "bundled", (*bundle.bundled, alternate)):
+            directory = self.root / "alternate"
+            with connect(directory, config=raw) as operator:
+                result = operator.call(
+                    "seat.bind",
+                    {
+                        "seat": "d",
+                        "execution": "e",
+                        "identity": "a",
+                        "role": "director",
+                    },
+                )
+                self.assertEqual(result.code, "committed")
+            with connect(directory, Caller("d", "e"), config=raw) as director:
+                before = director.state.describe()
+                result = director.call(
+                    "board.accept", {"board": 7, "comment": 42, "lane": "deploy"}
+                )
+                self.assertEqual(result.code, "invalid_plugin_result")
+                self.assertEqual(director.state.describe(), before)
+                self.assertIsNone(director.store.wait("lane/deploy"))
+            with connect(directory, Caller("d", "e")) as default:
+                self.assertEqual(
+                    default.call("protocol.current", {}).code, "writer_pin_mismatch"
+                )

@@ -15,6 +15,14 @@ class Read(Wire):
     order: Name
 
 
+class Accepted(Wire):
+    order: Name
+
+
+class Seen(Accepted):
+    read: bool
+
+
 def accept(ctx, p):
     order = p.marker or f"comment-{p.board}-{p.comment}"
     key = "board/" + order
@@ -46,7 +54,12 @@ def read(ctx, p):
 
 operations = (
     Operation(
-        "board.accept", Accept, accept, ("director",), "board.directive.accepted"
+        "board.accept",
+        Accept,
+        accept,
+        ("director",),
+        "board.directive.accepted",
+        Accepted,
     ),
-    Operation("board.read", Read, read, ("coordinator",), "board.directive.read"),
+    Operation("board.read", Read, read, ("coordinator",), "board.directive.read", Seen),
 )

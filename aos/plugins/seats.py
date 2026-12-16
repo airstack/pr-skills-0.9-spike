@@ -23,6 +23,16 @@ class Retire(Wire):
     execution: Name
 
 
+class Bound(Wire):
+    seat: Name
+    execution: Name
+
+
+class Retired(Wire):
+    seat: Name
+    active: bool
+
+
 def bind(ctx, p):
     key = "seat/" + p.seat
     if p.seat == "operator" or ctx.get(key) or ctx.get("execution/" + p.execution):
@@ -64,8 +74,14 @@ def retire(ctx, p):
 
 managers = ("operator", "director", "coordinator", "owner")
 operations = (
-    Operation("seat.bind", Bind, bind, managers, "seat.execution.bound"),
+    Operation("seat.bind", Bind, bind, managers, "seat.execution.bound", Bound),
     Operation(
-        "seat.retire", Retire, retire, managers, "seat.execution.retired", repair=True
+        "seat.retire",
+        Retire,
+        retire,
+        managers,
+        "seat.execution.retired",
+        Retired,
+        repair=True,
     ),
 )

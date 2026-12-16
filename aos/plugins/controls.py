@@ -9,6 +9,10 @@ class Control(Wire):
     pr: Number | None = None
 
 
+class HoldStatus(Wire):
+    held: bool
+
+
 def target(p):
     return "control/fleet" if p.pr is None else f"control/pr/{p.pr}"
 
@@ -44,7 +48,12 @@ def check(ctx, op, params, result):
 
 operations = (
     Operation(
-        "control.hold", Control, hold, ("operator", "director"), "control.hold.created"
+        "control.hold",
+        Control,
+        hold,
+        ("operator", "director"),
+        "control.hold.created",
+        HoldStatus,
     ),
     Operation(
         "control.release",
@@ -52,6 +61,7 @@ operations = (
         release,
         ("operator", "director"),
         "control.hold.released",
+        HoldStatus,
         repair=True,
     ),
 )

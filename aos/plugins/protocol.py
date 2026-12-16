@@ -37,6 +37,7 @@ operations = (
         complete,
         roles,
         "protocol.reads.completed",
+        Completion,
         replay="resource",
     ),
     Operation(
@@ -45,6 +46,7 @@ operations = (
         show,
         roles,
         "protocol.reads.inspected",
+        Completion,
         kind="read",
     ),
 )
