@@ -194,6 +194,9 @@ def reconcile(ctx: Context, request: Reconcile) -> dict:
     if lease.get("effect"):
         from aos.plugins import effects
 
+        if not merged and ctx.now_ms < lease["expires_ms"]:
+            # A timed-out request may still be in flight at the destination.
+            raise Refused("landing.wait_for_expiry")
         effects.reconcile(
             ctx,
             effects.Resolve(

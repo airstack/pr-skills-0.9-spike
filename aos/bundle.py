@@ -14,17 +14,37 @@ from .plugins import (
     effects,
     handoff,
     inbox,
+    issues,
     landing,
     protocol,
+    retention,
     rounds,
+    runtime,
     scheduler,
     seats,
     tags,
     threads,
     watch,
+    workspace,
 )
 
 bundled = (
+    Plugin(
+        "local-issues", "issue", issues.operations, requires=("scheduler", "effect")
+    ),
+    Plugin("local-runtime", "runtime", runtime.operations, requires=("seat",)),
+    Plugin(
+        "local-workspace",
+        "workspace",
+        workspace.operations,
+        requires=("seat", "control", "inbox"),
+    ),
+    Plugin(
+        "local-retention",
+        "retention",
+        retention.operations,
+        requires=("seat", "landing"),
+    ),
     Plugin("t3-threads", "thread", threads.operations, requires=("seat",)),
     Plugin("github-tags", "tag", tags.operations, requires=("effect", "review")),
     Plugin("local-handoff", "handoff", handoff.operations, requires=("seat", "inbox")),

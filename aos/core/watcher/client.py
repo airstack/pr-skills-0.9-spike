@@ -179,5 +179,8 @@ if __name__ == "__main__":
             f"Watcher unavailable: {exc}. Check the source manually."
         ) from exc
     if reply["delivery"] is None:
-        reply["next"] = "Check the source manually and run aos service watcher status."
+        reply.setdefault(
+            "next",
+            "Check the source manually and run aos service watcher status. Use aos watch-mode manual to opt out for this execution.",
+        )
     print(json.dumps(reply))

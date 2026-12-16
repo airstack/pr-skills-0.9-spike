@@ -66,6 +66,16 @@ def intent(ctx, p):
             "repo": p.repo,
         },
     )
+    ctx.put(
+        "board-pending/" + p.marker,
+        {
+            "board": p.board,
+            "marker": p.marker,
+            "repo": p.repo,
+            "fingerprint": p.fingerprint,
+            "lane": p.lane,
+        },
+    )
     return result
 
 
@@ -75,7 +85,7 @@ def confirm(ctx, p):
     if (
         not row
         or row["board"] != p.board
-        or row["sender"] != ctx.actor.seat
+        or (row["sender"] != ctx.actor.seat and ctx.actor.role != "operator")
         or any(row[k] != getattr(p, k) for k in ("lane", "fingerprint", "repo"))
     ):
         raise Refused("board.wrong_intent")
@@ -92,6 +102,7 @@ def confirm(ctx, p):
         ),
     )
     if not row["comment"]:
+        ctx.delete("board-pending/" + p.marker)
         ctx.put(path, {**row, "phase": "confirmed", "comment": p.comment})
     return orders.store_order(ctx, p)
 
@@ -111,7 +122,7 @@ operations = (
         "board.confirm",
         Confirmation,
         confirm,
-        ("director",),
+        ("director", "operator"),
         "board.directive.accepted",
         orders.Accepted,
         internal=True,

@@ -27,13 +27,21 @@ def compact(files, changed):
     )
 
 
+def _cold(text):
+    return bool(re.search(r"\bcold\b", re.sub(r"\bno cold\b", "", text)))
+
+
 def normalized(pr: int, evidence: Evidence):
     if evidence.summary is not None and evidence.files:
         raise Refused("review.ambiguous_files")
     details = evidence.summary or compact(evidence.files, evidence.changed)
     if len(set(evidence.issues)) != len(evidence.issues):
         raise Refused("review.duplicate_issue")
-    depth = [" ".join(line.split()).lower() for line in evidence.depth]
+    raw = [line.lower() for line in evidence.depth]
+    depth = [" ".join(line.split()) for line in raw]
+    # Cosmetic normalization must never turn "no  cold" into a waiver.
+    if _cold(" ".join(raw)) != _cold(" ".join(depth)):
+        depth = raw
     revision = digest(
         [
             pr,
@@ -71,11 +79,7 @@ def minimum(p):
         raise Refused("review.invalid_count")
     reads = max(int(level != "reports"), p.reads, *map(int, explicit))
     size = details.size
-    needs_cold = (
-        level == "security"
-        or size >= 300
-        or bool(re.search(r"\bcold\b", re.sub(r"\bno cold\b", "", depth)))
-    )
+    needs_cold = level == "security" or size >= 300 or _cold(depth)
     return {
         "revision": revision,
         "level": level,

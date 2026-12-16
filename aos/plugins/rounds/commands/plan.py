@@ -13,7 +13,7 @@ FILE = click.Path(exists=True, dir_okay=False, path_type=Path)
 @click.command()
 @target
 @click.option("--classification", required=True)
-@click.option("--implementer", required=True)
+@click.option("--implementer", help="Required except for review-only assignments.")
 @click.option("--reader", "readers", multiple=True)
 @click.option("--cold", multiple=True, help="Fresh reader for the full second pass.")
 @click.option("--package", "regular", type=FILE)

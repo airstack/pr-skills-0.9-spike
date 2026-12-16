@@ -1,6 +1,6 @@
 """Verified offline board observations. Never send a comment."""
 
-from aos.core.api import Name, Operation, Refused, Wire
+from aos.core.api import Name, Operation, Refused, Rev, Wire
 from aos.core.types import Number
 
 
@@ -48,7 +48,60 @@ def notify(ctx, op, p, result):
         ctx.notify("lane/" + p.lane, "board.directive", "board/" + result["order"])
 
 
+class Page(Wire):
+    after: Rev = 0
+
+
+class Entry(Accepted):
+    board: Number
+    comment: Number
+
+
+class Entries(Wire):
+    orders: list[Entry]
+    more: bool
+
+
+class Details(Entry):
+    read: bool
+    fingerprint: Name | None
+
+
+def inbox(ctx, p):
+    lane = ctx.get("seat/" + ctx.actor.seat)["lane"]
+    if not lane:
+        raise Refused("board.no_lane")
+    rows = [
+        {
+            "order": key.split("/", 1)[1],
+            "board": row["board"],
+            "comment": row["comment"],
+        }
+        for key, row in ctx.scan("board/").items()
+        if not row["read"] and row["lane"] == lane and row["comment"] > p.after
+    ]
+    rows.sort(key=lambda row: row["comment"])
+    return {"orders": rows[:32], "more": len(rows) > 32}
+
+
+def lookup(ctx, p):
+    row = ctx.get("board/" + p.order)
+    if not row or row["lane"] != ctx.get("seat/" + ctx.actor.seat)["lane"]:
+        raise Refused("board.wrong_lane")
+    published = ctx.get("publication/" + p.order) or {}
+    return {
+        "order": p.order,
+        "board": row["board"],
+        "comment": row["comment"],
+        "read": row["read"],
+        "fingerprint": published.get("fingerprint"),
+    }
+
+
 def read(ctx, p):
+    if ctx.production and not ctx.provider:
+        raise Refused("board.provider_required")
+
     key = "board/" + p.order
     row = ctx.get(key)
     actor = ctx.get("seat/" + ctx.actor.seat)
@@ -59,6 +112,24 @@ def read(ctx, p):
 
 
 operations = (
+    Operation(
+        "board.inbox",
+        Page,
+        inbox,
+        ("coordinator",),
+        "board.inbox.inspected",
+        Entries,
+        kind="read",
+    ),
+    Operation(
+        "board.lookup",
+        Read,
+        lookup,
+        ("coordinator",),
+        "board.order.inspected",
+        Details,
+        kind="read",
+    ),
     Operation(
         "board.accept",
         Accept,

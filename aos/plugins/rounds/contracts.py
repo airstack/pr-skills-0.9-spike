@@ -73,7 +73,7 @@ class Lookup(Wire):
 class Plan(Wire):
     pr: Number
     head: Head
-    implementer: Name
+    implementer: Name | None = None
     reviewer: Name | None = None
     readers: Roster = ()
     cold: Roster = ()

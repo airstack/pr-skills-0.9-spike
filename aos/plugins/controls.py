@@ -52,12 +52,34 @@ def guard(ctx, pr=None, issue=None, lane=None, action="write"):
                 )
 
 
+def notify(ctx, p, reason, key):
+    if not ctx.production:
+        ctx.notify("fleet", reason, key)
+        return
+    for seat, row in ctx.scan("seat/").items():
+        if (
+            not row["active"]
+            or (p.seat and row["seat"] != p.seat)
+            or (p.lane and row.get("lane") != p.lane)
+        ):
+            continue
+        if p.pr or p.issue:
+            scope = f"pr/{p.pr}" if p.pr else f"issue/{p.issue}"
+            owner = (ctx.get("reservation/" + scope) or {}).get("owner")
+            if row["role"] not in ("director", "queue") and owner not in (
+                row["seat"],
+                row.get("parent"),
+            ):
+                continue
+        ctx.notify(seat, reason, key)
+
+
 def hold(ctx, p):
     key = target(p)
     if (ctx.get(key) or {}).get("active"):
         raise Refused("already_held")
     ctx.put(key, {"active": True, "token": p.token, "holder": ctx.actor.seat})
-    ctx.notify("fleet", "control.held", key)
+    notify(ctx, p, "control.held", key)
     return {"held": True}
 
 
@@ -69,7 +91,7 @@ def release(ctx, p):
     if current["holder"] != ctx.actor.seat and ctx.actor.role != "operator":
         raise Refused("not_holder")
     ctx.put(key, {**current, "active": False})
-    ctx.notify("fleet", "control.released", key)
+    notify(ctx, p, "control.released", key)
     return {"held": False}
 
 

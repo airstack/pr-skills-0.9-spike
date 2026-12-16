@@ -56,15 +56,37 @@ class Watcher:
             return self.store.wait(*target)
         return self.store.wait(target)
 
+    def manual(self, target):
+        return self.store.manual(target[1] if isinstance(target, tuple) else None)
+
     def refresh(self):
         """Share lookups for one version change. Never reuse a result on a new arm."""
         version = self.store.db.execute("PRAGMA data_version").fetchone()[0]
         if version == self.version:
             return
+        if self.store.manual():
+            self.resolve(
+                {
+                    "delivery": None,
+                    "mode": "manual",
+                    "next": "Check sources manually.",
+                }
+            )
+            self.stop.set()
+            return
         ready = {}
         counts = None
         for future, scope in self.waits.items():
             if future.done():
+                continue
+            if self.manual(scope):
+                future.set_result(
+                    {
+                        "delivery": None,
+                        "mode": "manual",
+                        "next": "Check the board, inbox and PRs directly.",
+                    }
+                )
                 continue
             if scope not in ready:
                 try:
@@ -89,7 +111,7 @@ class Watcher:
             if not self.clients and monotonic() - self.last >= IDLE:
                 self.stop.set()
                 return
-            if self.waits:
+            if self.waits or self.store.production:
                 try:
                     self.refresh()
                 except sqlite3.Error as exc:
@@ -99,6 +121,12 @@ class Watcher:
     async def pending(self, reader, scope, timeout):
         if self.stop.is_set():
             return STOPPED
+        if self.manual(scope):
+            return {
+                "delivery": None,
+                "mode": "manual",
+                "next": "Check sources manually.",
+            }
         deadline = monotonic() + timeout
         result = asyncio.get_running_loop().create_future()
         # Register before checking, even when another client is already waiting.

@@ -67,6 +67,7 @@ def guard(ctx, op, params):
         or op.name
         in {
             "effect.reconcile",
+            "issue.recover",
             "effect.cancel",
             "landing.reconcile",
         }

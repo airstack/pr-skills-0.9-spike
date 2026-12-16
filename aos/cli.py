@@ -15,12 +15,15 @@ from .plugins import decode
 from .plugins.board.commands import board
 from .plugins.board.repository import lookup
 from .plugins.capture.commands import commands as capture_commands
+from .plugins.issues.commands import commands as issues_commands
 from .plugins.landing.commands import landing
 from .plugins.migration.commands import migration
 from .plugins.rounds.commands import review
+from .plugins.runtime.commands import commands as runtime_commands
 from .plugins.scheduler.commands import scheduler
 from .plugins.tags.commands import tag
 from .plugins.threads.commands import thread
+from .plugins.workspace.commands import commands as workspace_commands
 
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
@@ -87,14 +90,20 @@ def cli(ctx, workspace, history, actor, repo_root, operator):
         return
     if ctx.get_parameter_source("workspace") == click.core.ParameterSource.COMMANDLINE:
         raise click.UsageError("choose --workspace or --repo-root")
-    if not operator and not actor:
+    hook = ctx.invoked_subcommand == "hook"
+    if not operator and not actor and not hook:
         raise click.UsageError("select --as SEAT EXECUTION or --operator")
-    root = location(repo_root)
     repo = node = None
-    if ctx.invoked_subcommand != "fleet":
-        config = root / "plugins.json"
-        selected = registry(config.read_bytes() if config.exists() else None)
-        repo, node = inspect(root, selected.pin)
+    try:
+        root = location(repo_root)
+        if ctx.invoked_subcommand not in {"fleet", "host"}:
+            config = root / "plugins.json"
+            selected = registry(config.read_bytes() if config.exists() else None)
+            repo, node = inspect(root, selected.pin)
+    except (Refused, OSError, ValueError, sqlite3.Error):
+        if hook:
+            ctx.exit(0)
+        raise
     ctx.obj = Workspace(
         root, decode, history, registry, caller, True, repo, node, lookup
     )
@@ -108,6 +117,9 @@ for command in (
     review,
     landing,
     migration,
+    *workspace_commands,
+    *runtime_commands,
+    *issues_commands,
     *core_commands,
     *capture_commands,
 ):

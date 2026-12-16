@@ -100,6 +100,8 @@ class Authority:
             result = Result("error", "invalid_input", trace, {})
         except TimeoutError:
             result = Result("unavailable", "deadline", trace, {})
+        except OSError:
+            result = Result("unavailable", "transport_unavailable", trace, {})
         except sqlite3.Error as exc:
             busy = getattr(exc, "sqlite_errorname", "") in {
                 "SQLITE_LOCKED",
@@ -171,6 +173,20 @@ class Authority:
             for name, rev in request.expect.items():
                 if ctx.revision(name) != rev:
                     raise Conflict
+            if op.kind == "transport":
+                # Never hold a database snapshot across a blocking wait. The transport
+                # revalidates the execution in the delivery or ack transaction.
+                db.commit()
+                result = op.plan(self, params)
+                msgspec.convert(result, op.result)
+                return Result(
+                    "ok",
+                    "delivered"
+                    if result.get("delivery")
+                    else result.get("result", "idle"),
+                    trace,
+                    result,
+                )
             result = op.plan(ctx, params)
             if monotonic() >= deadline:
                 raise TimeoutError

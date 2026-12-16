@@ -73,6 +73,21 @@ class Publication(unittest.TestCase):
         with self.assertRaises(TimeoutError):
             self.send()
         self.assertIsNone(self.director.store.wait("lane/deploy"))
+        import msgspec
+
+        pending = msgspec.json.decode(self.director.state.scan("effect/")[0][2])
+        self.assertEqual(
+            self.operator.call(
+                "effect.reconcile",
+                {
+                    "key": pending["key"],
+                    "attempt": 1,
+                    "outcome": "absent",
+                    "evidence": "unverified",
+                },
+            ).code,
+            "effect.provider_reconciliation_required",
+        )
         self.forge.current = 8
         self.assertEqual(self.send().outcome, "pending")
         self.assertEqual(self.send().code, "unchanged")
@@ -97,3 +112,19 @@ class Publication(unittest.TestCase):
         self.assertEqual(
             self.director.call("board.confirm", {}).code, "provider_required"
         )
+
+    def test_read_only_recovery_fenced_after_restart(self):
+        from aos.plugins.board.recovery import recover
+
+        with self.assertRaises(TimeoutError):
+            self.send()
+        self.operator.provider_call("watch.start", {"generation": "new"})
+        self.operator.service_generation = "old"
+        self.assertEqual(recover(self.operator, self.forge).code, "stale_watcher")
+        self.assertFalse(self.director.store.counts())
+        self.operator.service_generation = "new"
+        self.forge.current = 8
+        self.assertEqual(recover(self.operator, self.forge).exit_code, 0)
+        self.assertEqual(recover(self.operator, self.forge).data, {"entries": []})
+        self.assertEqual(self.director.store.counts(), {"lane": 1})
+        self.assertEqual(len(self.forge.posts), 1)

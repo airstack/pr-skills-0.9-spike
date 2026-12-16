@@ -10,6 +10,7 @@ from .state import state
 from .status import status
 from .wait import wait
 from .watch import watch
+from .watch_mode import watch_mode
 
 commands = (
     host,
@@ -24,4 +25,5 @@ commands = (
     status,
     wait,
     watch,
+    watch_mode,
 )

@@ -91,7 +91,10 @@ def publish(authority, forge, lane, body, intent):
         [state.fleet, state.epoch, forge.repo, authority.caller.seat, intent]
     )
     tag = f"<!-- aos directive={state.fleet}:{marker} lane={lane} -->"
-    text = body.rstrip() + "\n\n" + tag
+    if "<!-- @aos" in body:
+        raise Refused("board.invalid_body")
+    action = f"<!-- @aos action=directive skill=pr-director agent={authority.caller.seat} lane={lane} v=2 -->"
+    text = action + "\n" + body.rstrip() + "\n\n" + tag
     payload = {
         "board": current,
         "lane": lane,

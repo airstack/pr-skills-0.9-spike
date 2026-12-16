@@ -14,8 +14,8 @@ query Landing($org:String!, $repo:String!, $pr:Int!) {
       number state isDraft headRefOid baseRefOid baseRefName mergeable mergeStateStatus
       reviewDecision body autoMergeRequest {enabledAt}
       closingIssuesReferences(first:100) {totalCount nodes {number state repository {nameWithOwner}}}
-      comments(first:100) {totalCount nodes {databaseId body createdAt updatedAt author {login}}}
-      reviews(first:100) {totalCount nodes {databaseId body submittedAt updatedAt author {login}}}
+      comments(first:100) {totalCount nodes {url body createdAt updatedAt author {login}}}
+      reviews(first:100) {totalCount nodes {url body submittedAt updatedAt author {login}}}
       reviewThreads(first:100) {totalCount nodes {isResolved}}
       commits(first:100) {totalCount nodes {commit {oid message}}}
       last:commits(last:1) { nodes { commit {
@@ -138,7 +138,7 @@ def signoff(row, plan):
     holds = set()
     findings = {}
     for stamp, channel, item, tag in sorted(
-        activity, key=lambda event: (event[0], event[2]["databaseId"])
+        activity, key=lambda event: (event[0], event[2]["url"])
     ):
         action = tag.get("action")
         agent = tag.get("agent")
@@ -148,7 +148,7 @@ def signoff(row, plan):
             # An unverified release cannot prove another user's hold has lifted.
             raise Refused("landing.verify_public_hold_history")
         elif action == "finding":
-            findings[str(item["databaseId"])] = agent
+            findings[item["url"]] = agent
         elif action == "signoff":
             signed = stamp, channel, item, tag
     if holds or findings:
@@ -170,9 +170,13 @@ def signoff(row, plan):
             and fields.get("action") != "review-release"
         ):
             raise Refused("landing.activity_after_signoff")
+    # GraphQL databaseId is a signed Int. GitHub issue comments can exceed it.
+    comment = re.search(r"#issuecomment-([1-9]\d*)$", item["url"])
+    if not comment:
+        raise Refused("landing.unverified_comment_id")
     return {
         "owner": tag["agent"],
-        "comment": item["databaseId"],
+        "comment": int(comment[1]),
         "login": item["author"]["login"],
         "body": digest(item["body"]),
     }

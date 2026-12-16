@@ -1,6 +1,8 @@
 import click
 
 from .directive import directive
+from .inbox import inbox
+from .read import read
 from .show import show
 
 
@@ -15,3 +17,6 @@ def board():
 
 board.add_command(directive)
 board.add_command(show)
+
+board.add_command(inbox)
+board.add_command(read)

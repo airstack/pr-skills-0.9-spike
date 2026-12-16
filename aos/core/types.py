@@ -1,6 +1,6 @@
 """Shared wire constraints and the interface required by the state store."""
 
-from typing import Annotated, Protocol
+from typing import Annotated, Generic, Protocol, TypeVar
 from uuid import UUID
 
 import msgspec
@@ -19,10 +19,15 @@ class Signal(Protocol):
     def scope(self) -> str: ...
 
 
-class Delivery(msgspec.Struct, frozen=True):
+T = TypeVar("T")
+
+
+class Delivery(msgspec.Struct, Generic[T], frozen=True):
     id: UUID
-    signal: object
+    signal: T
     scope: str = ""
+    epoch: int | None = None
+    subject_rev: int | None = None
 
 
 class Notification(

@@ -42,6 +42,18 @@ def restore_seats(ctx, data):
             eid = msgspec.convert(run["id"], Name)
             require(eid not in executions, "duplicate_execution")
             executions[eid] = sid
+            if row["skill"] == "pr-implementer":
+                _, identity = receiver(run)
+                owner = msgspec.convert(row["parent"], Name)
+                prs = set(row.get("prs", []))
+                if row["scope"].get("pr"):
+                    prs.add(row["scope"]["pr"])
+                require(
+                    all(type(pr) is int and pr > 0 for pr in prs),
+                    "invalid_author_scope",
+                )
+                for pr in prs or [None]:
+                    seats.record_author(ctx, owner, pr, identity)
             if not run.get("ended"):
                 require(
                     row["status"] == "active" and run is row["executions"][-1],

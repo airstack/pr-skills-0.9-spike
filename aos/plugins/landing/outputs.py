@@ -3,7 +3,7 @@
 from typing import Literal
 
 from aos.core.api import Name, Wire
-from aos.core.types import Number
+from aos.core.types import Head, Number
 
 
 class Enqueued(Wire):
@@ -46,3 +46,5 @@ class Publication(Wire):
     generation: Number
     remaining_ms: Number
     effect: Name | None
+    merge_sha: Head | None = None
+    open_issues: tuple[Number, ...] = ()

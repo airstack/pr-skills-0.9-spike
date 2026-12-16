@@ -7,7 +7,7 @@ import msgspec
 
 from .api import Caller, Request, Resource, Result, Rev, Wire
 from .registry import Config
-from .types import Notification
+from .types import Delivery, Notification
 
 
 class Diagnostic(Wire):
@@ -36,6 +36,7 @@ class Repair(Wire):
     pin: str
     resources: list[Resource]
     ranges: dict[str, Rev]
+    snapshot: str
     notifications: list[tuple[str, str, str]]
     result: dict
     digest: str
@@ -60,5 +61,6 @@ def schemas():
             Repair,
             WatchRequest,
             Notification,
+            Delivery[Notification],
         )
     }

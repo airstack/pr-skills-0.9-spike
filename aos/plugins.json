@@ -14,7 +14,11 @@
     "decision": "local-decisions",
     "handoff": "local-handoff",
     "thread": "t3-threads",
-    "tag": "github-tags"
+    "tag": "github-tags",
+    "retention": "local-retention",
+    "workspace": "local-workspace",
+    "runtime": "local-runtime",
+    "issue": "local-issues"
   },
   "services": {
     "watcher": "local-watch"

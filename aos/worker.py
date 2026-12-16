@@ -11,6 +11,7 @@ def sources(root, generation):
     from .core.watcher.config import settings
     from .core.watcher.sources import Sources
     from .plugins.board.github import GitHub
+    from .plugins.board.recovery import recover
     from .plugins.board.repository import lookup
     from .plugins.scheduler.github import synchronize
     from .sdk import connect
@@ -29,6 +30,15 @@ def sources(root, generation):
             raise ValueError("repository mismatch")
         return synchronize(authority, GitHub(repo))
 
+    def reconcile(authority):
+        pending = authority.provider_call("board.outstanding", {})
+        if pending.exit_code or not pending.data["entries"]:
+            return pending
+        repo = authority.store.repository
+        if lookup(repo) != authority.store.node:
+            raise ValueError("repository mismatch")
+        return recover(authority, GitHub(repo), pending)
+
     if not settings(root).enabled:
         raise ValueError("watcher disabled")
     with connect(root) as authority:
@@ -44,6 +54,7 @@ def sources(root, generation):
         {
             "decisions": (5, fenced(lambda a: a.provider_call("decision.expire", {}))),
             "pulls": (60, fenced(refresh)),
+            "board": (30, fenced(reconcile)),
         }
     ), release
 

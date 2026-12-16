@@ -148,9 +148,9 @@ class Fleet(unittest.TestCase):
         alternate = replace(
             board,
             id="test-board",
-            operations=(
-                replace(board.operations[0], plan=broken),
-                *board.operations[1:],
+            operations=tuple(
+                replace(op, plan=broken) if op.name == "board.accept" else op
+                for op in board.operations
             ),
         )
         config = bundle.registry().describe()["config"]

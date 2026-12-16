@@ -15,6 +15,7 @@ from .types import Delivery, Signal
 
 class Store:
     def __init__(self, directory: Path, decode, history=False):
+        self.directory = directory
         self.decode = decode
         self.production = (directory / "managed").exists()
         if self.production:
@@ -81,7 +82,33 @@ class Store:
         def read(key):
             return read_resource(self.db, key)
 
-        check_scope(Context(None, 0, read), caller, scope)
+        check_scope(Context(None, 0, read, production=self.production), caller, scope)
+
+    def manual(self, caller=None):
+        if not self.production:
+            return False
+        return bool(
+            read_resource(self.db, "watch-mode/fleet")[1]
+            or (
+                caller
+                and read_resource(self.db, "watch-mode/execution/" + caller.execution)[
+                    1
+                ]
+            )
+        )
+
+    def paused(self, caller):
+        if not self.production or caller is None or caller.seat == "operator":
+            return False
+        seat = msgspec.json.decode(read_resource(self.db, "seat/" + caller.seat)[1])
+        selectors = ["fleet", "seat/" + caller.seat]
+        if seat.get("lane"):
+            selectors.append("lane/" + seat["lane"])
+        return any(
+            msgspec.json.decode(raw).get("active")
+            for selector in selectors
+            if (raw := read_resource(self.db, "control/" + selector)[1])
+        )
 
     def wait(self, scope: str, caller=None):
         if caller is not None:
@@ -94,31 +121,44 @@ class Store:
                     row = msgspec.json.decode(read_resource(db, own)[1])
                     if row["role"] == "coordinator" and row.get("lane"):
                         scopes.append("lane/" + row["lane"])
-                    return self._pending(*scopes)
+                    return self._pending(*scopes, paused=self.paused(caller))
                 self._check(caller, scope)
-                return self._pending(scope)
+                return self._pending(scope, paused=self.paused(caller))
         if scope == "@self":
             raise Refused("bound_seat_required")
         return self._pending(scope)
 
-    def _pending(self, *scopes):
+    def _pending(self, *scopes, paused=False):
         # Use the ordered scope index even when another lane has a large backlog.
         rows = (
             self.db.execute(
                 """SELECT pending.rowid, id, body, scope FROM pending JOIN fact USING(key)
-            WHERE scope=? ORDER BY pending.rowid LIMIT 1""",
-                (scope,),
+            WHERE scope=? AND (?=0 OR key GLOB 'wake/control/*' OR key GLOB 'wake/handoff/*')
+            ORDER BY pending.rowid LIMIT 1""",
+                (scope, paused),
             ).fetchone()
             for scope in scopes
         )
         row = min(filter(None, rows), default=None)
         if row:
-            return Delivery(UUID(bytes=row[1]), self.decode(row[2]), row[3])
+            signal = self.decode(row[2])
+            if self.production:
+                epoch = self.db.execute("SELECT epoch FROM authority").fetchone()[0]
+                rev, _ = read_resource(self.db, signal.subject)
+                return Delivery(UUID(bytes=row[1]), signal, row[3], epoch, rev)
+            return Delivery(UUID(bytes=row[1]), signal, row[3])
 
     def ack(self, scope: str, token: UUID, caller=None):
         with self.db as db:
+            db.execute("BEGIN IMMEDIATE")
+            if scope is None:
+                row = db.execute(
+                    "SELECT scope FROM pending WHERE id=?", (token.bytes,)
+                ).fetchone()
+                if not row:
+                    return "unchanged"
+                scope = row[0]
             if caller is not None:
-                db.execute("BEGIN IMMEDIATE")
                 self._check(caller, scope)
             removed = db.execute(
                 "DELETE FROM pending WHERE scope=? AND id=? RETURNING key",

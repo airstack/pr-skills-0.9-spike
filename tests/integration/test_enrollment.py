@@ -146,3 +146,107 @@ esac
                 if client.status(root)["state"] == "running":
                     self.run_cli(*operator, "service", "watcher", "stop")
                     until(lambda: client.status(root)["state"] == "off")
+
+    def test_pause_preserves_mail_and_manual_mode_releases_waiter(self):
+        from concurrent.futures import ThreadPoolExecutor
+
+        from aos.core.api import Caller
+        from aos.core.watcher import client
+        from aos.sdk import connect
+        from tests.integration.support import until
+
+        root = location(self.primary)
+        self.run_cli(
+            "--repo-root",
+            str(self.primary),
+            "--operator",
+            "fleet",
+            "init",
+            "--repo",
+            "example/project",
+        )
+        operator = self.enterContext(connect(root))
+        actor = {"seat": "d", "execution": "e1"}
+        seat = operator.call(
+            "seat.bind",
+            {
+                **actor,
+                "identity": "alex",
+                "role": "director",
+                "route": "t3:root",
+                "routing_verified": True,
+            },
+        )
+        self.assertEqual(seat.code, "committed")
+        director = self.enterContext(connect(root, Caller(**actor)))
+        message = director.call(
+            "inbox.send",
+            {
+                "message": "brief",
+                "target": "seat/d",
+                "subject": "todo",
+                "body": "check",
+            },
+        )
+        self.assertEqual(message.code, "committed", message)
+        operator.call("control.hold", {"token": "pause"})
+        control = director.call("watch.wait", {}).data["delivery"]
+        self.assertEqual(control["signal"]["reason"], "control.held")
+        self.assertEqual(control["epoch"], 1)
+        self.assertGreater(control["subject_rev"], message.rev)
+        self.assertEqual(
+            director.call("watch.ack", {"delivery": control["id"]}).code, "acked"
+        )
+        self.assertIsNone(director.call("watch.wait", {}).data["delivery"])
+        operator.call("control.release", {"token": "pause"})
+        for _ in range(2):
+            delivery = director.call("watch.wait", {}).data["delivery"]
+            self.assertEqual(
+                director.call("watch.ack", {"delivery": delivery["id"]}).code, "acked"
+            )
+        self.assertIsNone(director.call("watch.wait", {}).data["delivery"])
+        (root / "watch.env").write_text("AOS_UNIFIED_WATCH=yes\n")
+        with (
+            patch.dict(os.environ, {"PATH": str(self.base)}),
+            ThreadPoolExecutor(1) as pool,
+        ):
+            try:
+                waiter = pool.submit(client.wait, root, "@self", 3, actor)
+                until(lambda: client.status(root).get("waiting") == 1)
+                self.assertEqual(
+                    director.call("watch.mode", {"enabled": False}).code, "committed"
+                )
+                self.assertEqual(waiter.result(timeout=2)["mode"], "manual")
+                self.assertEqual(director.call("watch.wait", {}).data["mode"], "manual")
+            finally:
+                if client.status(root)["state"] == "running":
+                    client.request(root, "stop")
+                    until(lambda: client.status(root)["state"] == "off")
+
+    def test_init_cannot_bypass_an_existing_store_or_cutover_marker(self):
+        root = location(self.primary)
+        cmd = [
+            "--repo-root",
+            str(self.primary),
+            "--operator",
+            "fleet",
+            "init",
+            "--repo",
+            "example/project",
+        ]
+        config = self.link / ".aos-pr-skills/config/pr-skills.env"
+        config.parent.mkdir(parents=True)
+        config.write_text('AOS_DIR="alternate"\n')
+        for name in (
+            "alternate/fleet.json",
+            ".aos-pr-skills/state/fleet.json",
+            ".aos-pr-skills/state/inbox.sqlite3",
+        ):
+            old = self.primary / name
+            old.parent.mkdir(parents=True, exist_ok=True)
+            old.write_text('{"schema":0}')
+            self.assertIn(
+                "migration_required", str(self.runner.invoke(cli, cmd).exception)
+            )
+            self.assertFalse(root.exists())
+            old.unlink()

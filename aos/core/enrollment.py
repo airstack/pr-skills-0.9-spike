@@ -95,9 +95,11 @@ def host(create=False):
 def initialize(root, repository, node, registry, decode):
     from .engine import Authority
     from .identity import OPERATOR
+    from .preflight import require_empty
     from .store import Store
 
     machine = host()
+    require_empty(root.parent)
     if host_path().resolve().is_relative_to(root.parent):
         raise Refused("host.file_inside_git")
     if root.exists() or root.is_symlink():

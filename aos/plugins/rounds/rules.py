@@ -192,6 +192,14 @@ def _requests(ctx, pr, review, prior=()):
         ctx.notify("seat/" + review["owner"], "review.attested", subject)
 
 
+def _authors(ctx, owner, pr):
+    # Keep contributors for the life of the work even when their seat is retired.
+    identities = set(ctx.get(f"authors/pr/{pr}") or ())
+    identities.update(ctx.get("authors/owner/" + owner) or ())
+    identities.add(ctx.get("seat/" + owner)["identity"])
+    return identities
+
+
 def plan(ctx, p):
     require_provider(ctx)
     owner = ctx.actor.seat
@@ -211,13 +219,15 @@ def plan(ctx, p):
         raise Refused("review.insufficient_readers")
     if len(set(roster)) != len(roster):
         raise Refused("review.duplicate_reader")
-    author = _seat(ctx, p.implementer, "implementer", owner, active=False)
-    if author.get("pr") not in (None, p.pr):
+    authors = _authors(ctx, owner, p.pr)
+    authors.update(prior.get("authors", ()))
+    if p.implementer:
+        author = _seat(ctx, p.implementer, "implementer", owner, active=False)
+        if author.get("pr") not in (None, p.pr):
+            raise Refused("review.assignment_required")
+        authors.add(author["identity"])
+    elif (assignment or {}).get("terminal") != "review":
         raise Refused("review.assignment_required")
-    authors = set(prior.get("authors", ())) | {
-        author["identity"],
-        ctx.get("seat/" + owner)["identity"],
-    }
     candidates = {}
     identities = set(authors)
     for sid in roster:
@@ -397,7 +407,7 @@ def verify_current(ctx, pr, head, plan, evidence, owner=None):
     if set(review["results"]) != set(review["bindings"]):
         raise Refused("review.incomplete_results")
     seen = set(review["authors"])
-    seen.add(ctx.get("seat/" + review["owner"])["identity"])
+    seen.update(_authors(ctx, review["owner"], pr))
     for sid, binding in review["bindings"].items():
         reader = _seat(ctx, sid, "reviewer", review["owner"], active=False)
         result = ctx.get(f"review/{pr}/result/{sid}") or {}

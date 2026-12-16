@@ -147,6 +147,14 @@ def membership(ctx, row, add):
     ctx.put(index, sorted(members))
 
 
+def record_author(ctx, owner, pr, identity):
+    """Keep implementer evidence until its review subject is retired."""
+    index = f"authors/pr/{pr}" if pr else "authors/owner/" + owner
+    values = ctx.get(index) or []
+    if identity not in values:
+        ctx.put(index, sorted([*values, identity]))
+
+
 def bind(ctx, p):
     key = "seat/" + p.seat
     if p.seat == "operator":
@@ -197,6 +205,8 @@ def bind(ctx, p):
     register(ctx, p.seat, p.execution, row["route"])
     ctx.put(key, row)
     membership(ctx, row, True)
+    if p.role == "implementer":
+        record_author(ctx, p.parent, p.pr, p.identity)
     inbox.refresh(ctx, p.seat)
     return {"seat": p.seat, "execution": p.execution}
 

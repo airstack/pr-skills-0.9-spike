@@ -83,7 +83,7 @@ def index(ctx, key, row, add):
             ctx.delete(path)
 
 
-def prepare(ctx, p):
+def prepare(ctx, p, *, managed=True):
     if p.kind != "cancel":
         for action in ("commit", "push", "update") if p.kind == "update" else (p.kind,):
             guard(ctx, pr=p.pr, issue=p.issue, lane=p.lane, action=action)
@@ -127,6 +127,7 @@ def prepare(ctx, p):
     }
     row = {
         **result,
+        "managed": managed,
         "owner": owner,
         "seat": ctx.actor.seat,
         "execution": ctx.actor.execution,
@@ -176,11 +177,21 @@ def reconcile(ctx, p):
     return lookup(ctx, p)
 
 
+def prepare_manual(ctx, p):
+    return prepare(ctx, p, managed=False)
+
+
+def reconcile_manual(ctx, p):
+    if authorized(ctx, p.key).get("managed"):
+        raise Refused("effect.provider_reconciliation_required")
+    return reconcile(ctx, p)
+
+
 operations = (
     Operation(
         "effect.prepare",
         Prepare,
-        prepare,
+        prepare_manual,
         ROLES,
         "effect.prepared",
         Receipt,
@@ -198,7 +209,7 @@ operations = (
     Operation(
         "effect.reconcile",
         Resolve,
-        reconcile,
+        reconcile_manual,
         (*ROLES, "operator"),
         "effect.reconciled",
         Receipt,

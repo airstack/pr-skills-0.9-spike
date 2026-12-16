@@ -32,7 +32,9 @@ def watch(workspace, scope, timeout):
     scope = scope or "@self"
     if workspace.managed:
         cfg = settings(workspace.root)
-        if not cfg.enabled:
+        with workspace.authority() as authority:
+            manual = authority.store.manual(workspace.receiver)
+        if not cfg.enabled or manual:
             with workspace.session() as (store, result):
                 result.update(
                     delivery=store.wait(scope, workspace.receiver),

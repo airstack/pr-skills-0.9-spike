@@ -9,12 +9,13 @@ def preview(authority, request, ctx, result):
     import msgspec
 
     document = msgspec.json.decode(msgspec.json.encode(request))
-    document["expect"] = ctx.seen
+    # The bounded client preconditions need not repeat every internal read.
     plan = {
         "request": document,
         "pin": authority.state.pin,
         "resources": sorted(ctx.changes),
         "ranges": ctx.ranges,
+        "snapshot": digest([ctx.seen, ctx.pending_checks]),
         "notifications": [list(wake) for wake in sorted(ctx.wakes)],
         "result": result,
     }
@@ -27,6 +28,7 @@ def verify(plan, pin):
         "pin",
         "resources",
         "ranges",
+        "snapshot",
         "notifications",
         "result",
         "digest",

@@ -141,6 +141,27 @@ class ReviewLanding(unittest.TestCase):
         self.assertEqual(self.merger.call("landing.begin", attempt).code, "committed")
         self.assertEqual(self.merger.call("landing.begin", attempt).outcome, "unknown")
 
+    def test_retired_second_author_cannot_review_via_an_alias(self):
+        extra = {
+            "seat": "other",
+            "role": "implementer",
+            "execution": "e-other",
+            "identity": "first",
+            "parent": "o",
+            "pr": 7,
+        }
+        self.assertEqual(self.owner.call("seat.bind", extra).code, "committed")
+        self.assertEqual(
+            self.owner.call(
+                "seat.retire", {"seat": "other", "execution": "e-other"}
+            ).code,
+            "committed",
+        )
+        self.assertEqual(
+            self.owner.call("review.plan", self.plan).code,
+            "review.independent_reader_required",
+        )
+
     def test_ruling_revision_and_fresh_cold_reader(self):
         invalid = {**self.plan, "readers": ["first", "alias"]}
         self.assertEqual(
@@ -336,7 +357,7 @@ class MergeForge(FakeForge):
             ),
             "comments": connection(
                 {
-                    "databaseId": 123,
+                    "url": "https://github.com/example/project/pull/7#issuecomment-7759777123",
                     "body": body,
                     "createdAt": stamp,
                     "updatedAt": stamp,
@@ -388,6 +409,9 @@ class Publication(unittest.TestCase):
         enrollment.host(create=True)
         directory = base / "git" / "aos"
         directory.parent.mkdir()
+        import subprocess
+
+        subprocess.run(["git", "init", "-q", "--bare", directory.parent], check=True)
         self.forge = MergeForge()
         enrollment.initialize(directory, self.forge.repo, "node", registry(), decode)
         operator = stack.enter_context(connect(directory))
@@ -485,7 +509,7 @@ class Publication(unittest.TestCase):
             "evidence": self.evidence,
         }
         self.ok(owner, "tag.prepare", **signoff)
-        self.ok(owner, "tag.confirm", **signoff, comment=123)
+        self.ok(owner, "tag.confirm", **signoff, comment=7759777123)
         self.ok(owner, "landing.enqueue", **scope, evidence=self.evidence, issue=42)
         self.ok(
             self.root,
@@ -532,6 +556,23 @@ class Publication(unittest.TestCase):
             self.merger.call("landing.status", {"pr": 7}).data["phase"], "uncertain"
         )
 
+    def test_partial_results_ci_and_modified_signoff_do_not_publish(self):
+        from aos.core.api import Refused
+
+        row = self.forge.row
+        row["comments"]["totalCount"] = 2
+        with self.assertRaisesRegex(Refused, "incomplete_github_page"):
+            self.run_merge(True)
+        row["comments"]["totalCount"] = 1
+        checks = row["last"]["nodes"][0]["commit"]["statusCheckRollup"]
+        checks["state"] = "PENDING"
+        with self.assertRaisesRegex(Refused, "ci_required"):
+            self.run_merge(True)
+        checks["state"] = "SUCCESS"
+        row["comments"]["nodes"][0]["body"] += "Changed"
+        self.assertEqual(self.run_merge(True).code, "landing.signoff_mismatch")
+        self.assertEqual(self.forge.put_count, 0)
+
     def test_timeout_and_verified_shutdown_reconcile_without_repost(self):
         self.forge.failure = True
         with self.assertRaisesRegex(OSError, "requires reconciliation"):
@@ -542,6 +583,13 @@ class Publication(unittest.TestCase):
             "seat.shutdown_required",
         )
         self.ok(self.root, "seat.retire", seat="m", execution="e-m", evidence="stopped")
+        self.assertEqual(
+            self.root.provider_call(
+                "landing.reconcile",
+                {"pr": 7, "head": HEAD, "generation": 1, "outcome": "open"},
+            ).code,
+            "landing.wait_for_expiry",
+        )
         self.ok(
             self.root,
             "landing.reconcile",
