@@ -1,8 +1,8 @@
 """Offline check of a single fleet's stopped 0.8.5 capture. No live inputs by default."""
 
 import argparse
-from collections import Counter
 import json
+from collections import Counter
 from pathlib import Path
 
 SAMPLE = Path(__file__).parent / "fixtures" / "synthetic.jsonl"
@@ -69,7 +69,11 @@ def summarize(rows):
             value = row.get("verdict")
         else:
             continue
-        if not all(type(x) in (str, int) and x for x in identity) or not isinstance(value, str) or not value:
+        if (
+            not all(type(x) in (str, int) and x for x in identity)
+            or not isinstance(value, str)
+            or not value
+        ):
             counts["incomplete_signals"] += 1
             continue
         if identity in group:
@@ -80,15 +84,15 @@ def summarize(rows):
                 group[identity] = None
         else:
             group[identity] = value
-    return dict(
-        calls=len(starts),
-        calls_without_known_exit=len(starts - ends),
-        orphan_known_exits=len(ends - starts),
-        directive_candidates=sum(v is not None for v in directives.values()),
-        distinct_lane_targets=len(set(directives.values()) - {None}),
-        new_attestation_candidates=sum(v is not None for v in reviews.values()),
-        diagnostics=dict(counts),
-    )
+    return {
+        "calls": len(starts),
+        "calls_without_known_exit": len(starts - ends),
+        "orphan_known_exits": len(ends - starts),
+        "directive_candidates": sum(v is not None for v in directives.values()),
+        "distinct_lane_targets": len(set(directives.values()) - {None}),
+        "new_attestation_candidates": sum(v is not None for v in reviews.values()),
+        "diagnostics": dict(counts),
+    }
 
 
 if __name__ == "__main__":
