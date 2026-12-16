@@ -2,7 +2,6 @@
 
 import sqlite3
 from pathlib import Path
-from time import monotonic, sleep
 from uuid import UUID, uuid4
 
 import msgspec
@@ -55,23 +54,17 @@ class Store:
         self.history.record(signal.__struct_config__.tag, outcome)
         return outcome
 
-    def wait(self, scope: str, timeout: float = 0):
-        # Development probe. The dedicated watcher will own this read loop.
-        deadline = monotonic() + timeout
-        while True:
-            row = self.db.execute(
-                """
-                SELECT id, body FROM pending JOIN fact USING(key)
-                WHERE scope=? ORDER BY pending.rowid LIMIT 1
-            """,
-                (scope,),
-            ).fetchone()
-            if row:
-                return Delivery(UUID(bytes=row[0]), self.decode(row[1]))
-            left = deadline - monotonic()
-            if left <= 0:
-                return None
-            sleep(min(0.1, left))
+    def wait(self, scope: str):
+        row = self.db.execute(
+            """
+            SELECT id, body FROM pending JOIN fact USING(key)
+            WHERE scope=? ORDER BY pending.rowid LIMIT 1
+        """,
+            (scope,),
+        ).fetchone()
+        if row:
+            return Delivery(UUID(bytes=row[0]), self.decode(row[1]))
+        return None
 
     def ack(self, scope: str, token: UUID):
         with self.db as db:

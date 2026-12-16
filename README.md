@@ -7,7 +7,7 @@ It never executes captured commands or writes to a live fleet.
 
 ## Try it
 
-Use uv with Python 3.11–3.14. Run from the repository root.
+Use uv with Python 3.11–3.14 on Linux. Run from the repository root.
 
 ```sh
 uv run --frozen python -m unittest -v
@@ -40,9 +40,51 @@ for one key withdraw the pending notification. With `--history`, a separate
 best-effort write records outcomes in `events.sqlite`. Losing that file has
 no effect on delivery.
 
-The wait command polls local state for up to `--timeout` seconds (default 0).
-Scopes model lanes and PRs. The spike has no dedicated watcher, seat
-authorization, retention policy or connection to a live board yet.
+## Shared watcher
+
+Run these in separate terminals, using a fresh workspace name each time.
+
+```sh
+uv run --frozen aos --workspace example watch pr/7 --timeout 30
+```
+
+```sh
+uv run --frozen aos --workspace example service watcher status
+uv run --frozen aos --workspace example import tests/fixtures/synthetic.jsonl
+uv run --frozen aos --workspace example service watcher stop
+```
+
+Both `wait` (default zero seconds) and `watch` (default 30 minutes) ensure
+one local service per workspace. A timed-out `watch` includes a manual check
+reminder. The long wait replaces the CLI process with a standard-library
+client to release Click and the plugins while blocked.
+
+```mermaid
+flowchart LR
+    Import[Capture import] --> State[(State and pending deliveries)]
+    Ack[Scoped ack] --> State
+    State -->|Shared change check| Worker[Watcher]
+    Worker <-->|Unix socket| A[Waiter A]
+    Worker <-->|Unix socket| B[Waiter B]
+    Import -. optional .-> History[(Diagnostics)]
+```
+
+The watcher checks SQLite's data version every 200 ms while clients wait.
+Each client registers before checking its scope. A disconnected client drops
+its wait. Another wait can restart a crashed service and recover the same
+unacknowledged ID. The service exits after 60 idle seconds. Explicit stop
+ends active waits with a manual check message.
+
+This experiment assumes a trusted local user, a short checkout path for Unix
+sockets and an editable uv install. It has no seat authorization, retention
+policy, forge polling or production lease. A detached process surviving a
+killed CLI does not prove it survives a harness shutting down its whole
+process group.
+
+Run `uv run --frozen python benchmarks/waits.py` outside CI to measure
+1, 10 and 100 actual CLI waiters on one shared scope. It reports summed
+proportional memory (PSS), CPU ticks over a two-second idle window and time
+from starting import to the last client exit. Sub-tick CPU use rounds to zero.
 
 ## Working with captures
 
@@ -69,9 +111,7 @@ Use independent observations to check predictions.
 
 1. Check the two signal types against a stopped 0.8.5 capture. Measure
    coverage, lock timings and missing records. Exercise holds and retries.
-2. Exercise a dedicated watcher in disposable processes. Kill the initiating
-   client and then the watcher. Show that pending work survives. Measure
-   startup, lock time, disk growth and memory with 1, 10 and 100 waits.
+2. Measure lock time and disk growth with changing scopes and write rates.
    Compare msgspec against the standard library on the same inputs.
 3. Use one landing claim and a follow-up PR on the same issue to challenge
    the layout. Keep all forge, launch and merge effects simulated.

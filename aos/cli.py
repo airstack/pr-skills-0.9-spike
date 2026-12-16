@@ -49,4 +49,9 @@ for command in (*core_commands, *capture_commands):
 
 
 def main():
-    cli(prog_name="aos")
+    try:
+        cli(prog_name="aos")
+    except (ValueError, OSError) as exc:
+        raise SystemExit(
+            f"Workspace unavailable: {exc}. Check the source manually."
+        ) from exc

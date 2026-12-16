@@ -4,6 +4,7 @@ import json
 import unittest
 from unittest.mock import patch
 
+from click import Group
 from click.testing import CliRunner
 
 from aos.cli import cli
@@ -12,10 +13,17 @@ from tests.fixtures import SAMPLE
 
 class CLI(unittest.TestCase):
     def test_every_help_is_available_without_state(self):
+        def paths(group, prefix=()):
+            for name, command in group.commands.items():
+                path = (*prefix, name)
+                yield path
+                if isinstance(command, Group):
+                    yield from paths(command, path)
+
         with patch("aos.core.context.Store", side_effect=AssertionError):
-            for name in cli.commands:
-                with self.subTest(name=name):
-                    result = CliRunner().invoke(cli, [name, "--help"])
+            for path in paths(cli):
+                with self.subTest(path=path):
+                    result = CliRunner().invoke(cli, [*path, "--help"])
                     self.assertEqual(result.exit_code, 0, result.output)
                     self.assertIn("Example", result.output)
 
