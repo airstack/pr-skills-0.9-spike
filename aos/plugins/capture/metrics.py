@@ -58,6 +58,39 @@ def fleet_writes(writes, starts):
     return result
 
 
+class Coverage:
+    """Aggregate one population of calls without retaining identifiers."""
+
+    def __init__(self):
+        self.exits = Counter()
+        self.routes = Counter()
+        self.missing = Counter()
+        self.timings = defaultdict(list)
+
+    def record(self, route, end):
+        self.routes[route] += 1
+        self.exits[str(end.get("exit", "unknown"))] += 1
+        if not end:
+            self.missing[route] += 1
+        if number(end.get("duration_ns")):
+            self.timings[route].append(end["duration_ns"])
+
+    def report(self, writes, starts):
+        return {
+            "calls": self.routes.total(),
+            "exits": dict(self.exits),
+            "routes": {
+                route: {
+                    "calls": count,
+                    "unknown_exits": self.missing[route],
+                    "duration_ns": distribution(self.timings[route]),
+                }
+                for route, count in self.routes.items()
+            },
+            "fleet_writes_by_route": fleet_writes(writes, starts),
+        }
+
+
 def profile(rows):
     starts, ends = {}, {}
     changes = Counter()
@@ -91,27 +124,30 @@ def profile(rows):
                 starts.setdefault(key, row)
             elif row.get("kind") == "end" and type(row.get("exit")) is int:
                 ends.setdefault(key, row)
-    mix = Counter()
-    durations = defaultdict(list)
-    harnesses = Counter()
+    total = Coverage()
+    groups = defaultdict(Coverage)
     versions = Counter()
-    exits = Counter()
     for key, start in starts.items():
         route = route_name(start)
-        mix[route] += 1
-        harnesses[label(start.get("harness"))] += 1
-        versions[label(start.get("version"))] += 1
         end = ends.get(key, {})
-        exits[str(end.get("exit", "unknown"))] += 1
-        if number(end.get("duration_ns")):
-            durations[route].append(end["duration_ns"])
+        total.record(route, end)
+        groups[label(start.get("harness"))].record(route, end)
+        versions[label(start.get("version"))] += 1
+
+    # Never infer the child's harness from the parent or count an orphan twice.
+    attributed = defaultdict(list)
+    for row in writes:
+        key = row.get("id")
+        if isinstance(key, str) and key in starts:
+            attributed[label(starts[key].get("harness"))].append(row)
     return {
-        "calls_by_route": dict(mix),
+        "calls_by_route": dict(total.routes),
         "fleet_writes_by_route": fleet_writes(writes, starts),
-        "harnesses": dict(harnesses),
+        "harnesses": {k: g.routes.total() for k, g in groups.items()},
+        "by_harness": {k: g.report(attributed[k], starts) for k, g in groups.items()},
         "versions": dict(versions),
-        "exits": dict(exits),
-        "duration_ns": {k: distribution(v) for k, v in durations.items()},
+        "exits": dict(total.exits),
+        "duration_ns": {k: distribution(v) for k, v in total.timings.items()},
         "change_rows": dict(changes),
         "partial_rows": partial,
         "changes_without_id": unlinked,

@@ -155,7 +155,10 @@ captures outside the repo. The upstream recorder owns collection and rotation.
 
 Use `inspect --profile` for call counts by parentage, entry point and operation,
 plus harnesses, exit counts and nearest-rank timing summaries in nanoseconds.
-Each timing includes its sample count. Lock samples are per observed change.
+Use `profile.by_harness` to compare like routes, their unknown exits,
+elapsed times and attributed fleet writes. A child's recorded harness
+stands on its own. Writes without a matching start remain unattributed
+in the combined view. Each timing includes its sample count. Lock samples are per observed change.
 Nested locks overlap and multiple records can describe the same transaction.
 Keep inbox payload bytes separate from fleet file sizes.
 `fleet_writes_by_route` groups file replacements by the immediate writer.
