@@ -98,6 +98,9 @@ plus harnesses, exit counts and nearest-rank timing summaries in nanoseconds.
 Each timing includes its sample count. Lock samples are per observed change.
 Nested locks overlap and multiple records can describe the same transaction.
 Keep inbox payload bytes separate from fleet file sizes.
+`fleet_writes_by_route` groups file replacements by the immediate writer.
+A missing start leaves the write unattributed. Equal before and after
+summaries can hide field edits. They do not establish redundant writes.
 
 The example has two directives on different lanes, a lane report, one new
 review result and a retry. Count each directive once by board and comment,
