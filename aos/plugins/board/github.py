@@ -6,9 +6,13 @@ import os
 import re
 import subprocess
 from contextlib import contextmanager
+from contextvars import ContextVar
 
 from aos.core.api import Refused
 from aos.core.registry import digest
+
+# A surviving gh child must keep the shared flock if the publisher exits.
+_PUBLISH_FDS = ContextVar("board_publish_fds", default=())
 
 
 class GitHub:
@@ -29,6 +33,7 @@ class GitHub:
             proc = subprocess.run(
                 args,
                 input=json.dumps(body).encode() if body is not None else None,
+                pass_fds=_PUBLISH_FDS.get(),
                 capture_output=True,
                 timeout=15,
                 check=True,
@@ -93,7 +98,11 @@ def publication_guard(authority, *, repair=False):
             fcntl.flock(fd, mode | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise Refused("board.publisher_busy") from exc
-        yield
+        token = _PUBLISH_FDS.set(() if repair else (fd,))
+        try:
+            yield
+        finally:
+            _PUBLISH_FDS.reset(token)
     finally:
         os.close(fd)
 

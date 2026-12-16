@@ -57,6 +57,11 @@ class AsIs(PublicationFixture):
             self.run_merge(True)
         self.assertEqual(self.forge.put_count, 0)
 
+    def test_matching_pr_views_cannot_override_newer_branch_tip(self):
+        self.claim()
+        self.forge.branch_tip = "1" * 40
+        self.blocked("refresh_base_and_review")
+
     def test_manual_allows_absent_ci_with_explicit_opt_out_only_for_clean_head(self):
         self.claim()
         self.commit["statusCheckRollup"] = None

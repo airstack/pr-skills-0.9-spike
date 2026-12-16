@@ -19,8 +19,8 @@ class Sources:
                 if getattr(result, "outcome", None) == "conflict":
                     # A current local write won the race. Retry at normal cadence
                     # without claiming a fresh scan or amplifying forge traffic.
-                    health.update(state="contended", failures=0)
-                    health.pop("error", None)
+                    if health["state"] != "degraded":
+                        health["state"] = "contended"
                     await asyncio.sleep(max(1, seconds - (monotonic() - start)))
                     continue
                 if result.exit_code:

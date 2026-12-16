@@ -38,6 +38,26 @@ class Polling(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(samples[2][1]["last_ok_s"], 120)
         self.assertNotIn("gaps", samples[3][1])
 
+    async def test_conflict_preserves_outage_and_retry_count(self):
+        sources = Sources({"pulls": (60, None)})
+        samples = []
+        error = SimpleNamespace(exit_code=2, code="failed")
+        replies = iter([error, SimpleNamespace(outcome="conflict"), error])
+
+        async def sleep(delay):
+            samples.append((delay, sources.status()["pulls"]))
+            if len(samples) == 3:
+                raise asyncio.CancelledError
+
+        with (
+            patch("aos.core.watcher.sources.asyncio.sleep", sleep),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            await sources.poll("pulls", 60, lambda: next(replies))
+        self.assertEqual([r["failures"] for _, r in samples], [1, 1, 2])
+        self.assertEqual(samples[1][1]["state"], "degraded")
+        self.assertEqual(samples[-1][0], 10)
+
     async def test_conflicts_are_not_outages_or_successful_observations(self):
         sources = Sources({"pulls": (60, None)})
         samples = []

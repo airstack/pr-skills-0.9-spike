@@ -110,10 +110,11 @@ aos --operator board abandon MARKER --publisher-stopped --evidence incident-42
 ```
 
 The operator attests to the evidence. The provider independently excludes
-active local publishers, checks the original board identity, reads all
-comment pages and verifies a stable count and update timestamp. A marker
-match, incomplete scan or changing board stops the repair. The watcher
-never decides absence.
+active local publishers and their running `gh` children. The lock cannot
+cancel a request already sent to GitHub. The provider checks the original
+board identity, reads all comment pages and verifies a stable count and
+update timestamp. A marker match, incomplete scan or changing board stops
+the repair. The watcher never decides absence.
 
 One transaction closes the journal entry, removes the pending reservation
 and retires the marker. Repeating the repair with the same evidence is

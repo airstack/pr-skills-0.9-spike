@@ -1,6 +1,8 @@
 """Require evidence for lost writes and keep repaired intents terminal."""
 
 import json
+import subprocess
+import sys
 import unittest
 from contextlib import nullcontext
 from pathlib import Path
@@ -13,7 +15,7 @@ from click.testing import CliRunner
 from aos.core.api import Caller, Refused
 from aos.plugins.board.absence import abandon
 from aos.plugins.board.commands import board
-from aos.plugins.board.github import publish
+from aos.plugins.board.github import GitHub, publication_guard, publish
 from aos.plugins.board.lifecycle import rotate
 from aos.plugins.board.recovery import recover
 from aos.sdk import connect
@@ -113,6 +115,26 @@ class Absence(unittest.TestCase):
             "board.intent_abandoned",
         )
         self.assertFalse(self.operator.store.counts())
+
+    def test_orphaned_post_keeps_repair_locked_until_child_exit(self):
+        # Simulate the publisher losing its descriptor while gh is still running.
+        def spawn(args, **kwargs):
+            self.child = self.enterContext(
+                subprocess.Popen(
+                    [sys.executable, "-c", "import sys; sys.stdin.read()"],
+                    stdin=subprocess.PIPE,
+                    pass_fds=kwargs.get("pass_fds", ()),
+                )
+            )
+            return SimpleNamespace(stdout=b"{}")
+
+        with publication_guard(self.director), patch("subprocess.run", spawn):
+            GitHub("example/project").post(1, "order")
+        with self.assertRaisesRegex(Refused, "publisher_busy"):
+            self.abandon()
+        self.child.communicate(timeout=5)
+        with publication_guard(self.operator, repair=True):
+            pass
 
     def test_repair_requires_exclusive_access_operator_and_proof(self):
         self.assertEqual(

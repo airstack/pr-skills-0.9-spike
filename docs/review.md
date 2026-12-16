@@ -141,8 +141,9 @@ child and use the normal reconciliation procedure.
 ## Landing against an advanced default branch
 
 The review package covers the diff from the merge base. Landing reads
-policy at the current default branch tip, then verifies that both that
-tip and the reviewed head still match the final GitHub view. A clean PR
+policy at the PR’s reported base tip and checks the reviewed head again.
+The REST and GraphQL views of the base must both agree with a direct
+read of the default branch ref. A mismatch stops landing. A clean PR
 can land after an unrelated PR advances the branch. GitHub must still
 report `MERGEABLE` and `CLEAN`, with the expected closing intent, signoff,
 local gates and no unresolved reviews.

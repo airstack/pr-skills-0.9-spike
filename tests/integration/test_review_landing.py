@@ -348,6 +348,11 @@ class MergeForge(FakeForge):
         return row
 
     def api(self, path, body=None, *, method=None):
+        if path == f"repos/{self.repo}/git/ref/heads/main":
+            return {
+                "ref": "refs/heads/main",
+                "object": {"sha": getattr(self, "branch_tip", self.row["baseRefOid"])},
+            }
         if method == "PUT":
             assert path == f"repos/{self.repo}/pulls/7/merge"
             assert body == {"sha": HEAD, "merge_method": "merge"}

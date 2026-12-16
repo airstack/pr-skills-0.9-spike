@@ -1,6 +1,7 @@
 """Read the GitHub gates in one bounded view. No network call holds a state lock."""
 
 import re
+from urllib.parse import quote
 
 from aos.core.api import Refused
 from aos.core.registry import digest
@@ -204,6 +205,9 @@ def inspect(forge, pr, head, plan, view, *, details=None):
             or branch != cfg.get("AOS_BASE_BRANCH", branch)
             or row["baseRefOid"] != view.tip
         ):
+            raise Refused("landing.refresh_base_and_review")
+        ref = forge.api(f"repos/{forge.repo}/git/ref/heads/{quote(branch, safe='/')}")
+        if ref["ref"] != f"refs/heads/{branch}" or ref["object"]["sha"] != view.tip:
             raise Refused("landing.refresh_base_and_review")
         ci(row, cfg.get("AOS_MERGE_CI_START") == "manual", required=need_run)
         if (

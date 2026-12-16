@@ -77,6 +77,35 @@ class Seats(unittest.TestCase):
         info = self.ok(sdk, "handoff.inventory", {"seat": "ops"})
         self.ok(sdk, "handoff.attest", {**self.base, "snapshot": info["snapshot"]})
 
+    def test_lost_child_mail_escalates_after_handoff(self):
+        from time import time_ns
+        from unittest.mock import patch
+
+        self.bind(self.lane, "owner", "owner")
+        self.ok(
+            self.lead,
+            "inbox.send",
+            {"target": "owner", "message": "job", "subject": "work", "body": "pending"},
+        )
+        self.begin()
+        self.ok(self.lead, "handoff.disable", self.disable(lost={"owner": "e-owner"}))
+        new = self.successor("new")
+        self.attest(new)
+        self.ok(self.lead, "handoff.complete", {**self.base, "successor": "new"})
+        start = time_ns()
+        for seconds, due in [(130, 0), (430, 1)]:
+            now = start + seconds * 10**9
+            with (
+                patch("aos.core.engine.time_ns", return_value=now),
+                patch("aos.core.state.time_ns", return_value=now),
+            ):
+                result = self.operator.provider_call("supervision.tick", {})
+                self.assertEqual(result.data["overdue"], 1)
+                self.assertEqual(result.data["operator_due"], due)
+        self.assertEqual(
+            new.store.wait("@self", new.caller).signal.reason, "supervision.overdue"
+        )
+
     def test_fence_reservations_and_failed_successor(self):
         child = self.bind(self.lane, "owner", "owner")
         self.begin()

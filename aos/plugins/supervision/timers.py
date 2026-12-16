@@ -31,7 +31,7 @@ def target(ctx, scope):
         or (
             receiver
             and (
-                not receiver["active"]
+                (not receiver["active"] and not receiver.get("lost"))
                 or paused(ctx, "seat/" + sid)
                 or manual(ctx, receiver)
                 or ctx.get("freeze/" + sid)
