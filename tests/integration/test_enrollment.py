@@ -250,3 +250,42 @@ esac
             )
             self.assertFalse(root.exists())
             old.unlink()
+
+    def test_pin_migration_preserves_obligations_and_fences_old_writer(self):
+        from types import SimpleNamespace
+
+        from aos.core.upgrade import change
+        from aos.sdk import connect
+
+        root = location(self.primary)
+        args = ["--repo-root", str(self.primary), "--operator"]
+        self.run_cli(*args, "fleet", "init", "--repo", "example/project")
+        old = self.enterContext(connect(root))
+        target = SimpleNamespace(pin="f" * 32)
+        with self.assertRaisesRegex(Refused, "pause_required"):
+            change(root, target)
+        old.call("control.hold", {"token": "paused"})
+        with old.store.db as db:
+            db.execute(
+                "INSERT INTO resource VALUES('landing/lease',1,?)",
+                (b'{"phase":"uncertain","pr":1}',),
+            )
+        with self.assertRaisesRegex(Refused, "reconcile_first"):
+            change(root, target)
+        with old.store.db as db:
+            db.execute(
+                "UPDATE resource SET body=? WHERE key='landing/lease'",
+                (b'{"phase":"idle","generation":1}',),
+            )
+        stale = change(root, target)
+        old.call("control.hold", {"token": "hold", "pr": 5})
+        with self.assertRaisesRegex(Refused, "preview_changed"):
+            change(root, target, stale["digest"])
+        plan = change(root, target)
+        self.assertEqual(change(root, target, plan["digest"])["action"], "applied")
+        self.assertEqual(
+            old.call("control.release", {"token": "paused"}).outcome, "conflict"
+        )
+        self.assertEqual(change(root, target)["epoch"], stale["epoch"])
+        self.assertEqual(change(root, target)["source"], target.pin)
+        self.assertIsNotNone(old.state.read("control/pr/5")[1])

@@ -3,6 +3,8 @@
 import re
 from dataclasses import dataclass
 
+from ..local_config import primary
+
 
 @dataclass(frozen=True)
 class Settings:
@@ -13,8 +15,10 @@ class Settings:
 def settings(root):
     values = {}
     # Managed state is in the common Git directory. Use the primary config.
+    config = primary(root.parent) / ".aos-pr-skills/config"
     for file in (
-        root.parent.parent / ".aos-pr-skills/config/pr-skills.env",
+        config / "pr-skills.env",
+        config / "pr-skills.local.env",
         root / "watch.env",
     ):
         if file.is_file():

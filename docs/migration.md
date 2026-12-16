@@ -51,3 +51,47 @@ operator-confirmed receiver shutdown, fencing of old writers in linked
 checkouts, subject identity retention, fresh forge evidence, and a rollback
 rehearsal. A snapshot cannot prove that omitted directories were empty.
 No installation, network request or live binding is part of this command.
+
+## Exercise a complete cutover in a throwaway repository
+
+From the spike checkout, use the [locked development environment](packaging.md)
+and a local pr-skills repository containing the released v0.8.5 tag.
+
+```sh
+.venv/bin/python scripts/rehearse.py --upstream ../pr-skills
+```
+
+The script checks the tag against commit
+`dabf6923795c87542c7b6ad9624e4952e808c987` and reads it with `git archive`.
+It never checks out that repository. It creates its own temporary primary
+and linked checkout, Git history, host enrollment, runtime cache and stub
+executables. All four stages must print PASS.
+
+1. The released launcher initializes a fleet. The released binding API
+   creates a simulated director and linked coordinator. The launcher queues
+   a message, a merge hold and a fleet pause.
+2. A staging marker replaces `fleet.json` under the released `fleet.lock`.
+   Both the old launcher and a direct mailbox writer refuse from the linked
+   checkout. Rollback verifies the original snapshot digest, restores the
+   previous launcher and authority, checks both worktrees for residue and
+   confirms a real v0.8.5 write succeeds again.
+3. The installed candidate converts a copy. Regular fleet initialization
+   refuses to create a second authority. The rehearsal verifies the writer
+   pin, message, pause and hold.
+4. The private promotion helper rebuilds state from the verified backup
+   under a new fleet identity. It refuses an incomplete replacement plan.
+   Once the candidate passes validation, the old marker is sealed to the
+   digest of the host, candidate, repository and replacement plan. The
+   rehearsal interrupts publication at rename. Rollback and a changed plan
+   both fail. The exact retry succeeds. Old executions stay fenced, both
+   upgraded checkouts see the same message and the fleet stays paused.
+
+Only the fixture exercises promotion. The offline conversion commands
+cannot activate a workspace. The fixture admits one director and lane
+coordinators, each on its first execution. It checks for unexpected files
+and accepts only empty Claude pending hints for known executions alongside
+the paired stores and lock. Work assignments, landing state, other external
+stores and any unresolved evidence prevent promotion. The old schema
+marker protects only operations that consult the released fleet loader.
+The rehearsal simulates shutdown and route verification. It cannot prove
+that a live receiver, hook or direct external writer has stopped.

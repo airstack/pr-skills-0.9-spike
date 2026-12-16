@@ -6,14 +6,12 @@ import subprocess
 from pathlib import Path
 
 from .api import Refused
+from .local_config import primary as primary_checkout
 
 
 def previous_stores(common):
     """Check every checkout, even if an override currently hides its state."""
-    marker = common / "pr-skills-primary"
-    primary = Path(marker.read_text().strip()) if marker.is_file() else common.parent
-    if not primary.is_absolute() or not primary.is_dir():
-        raise Refused("fleet.primary_required")
+    primary = primary_checkout(common)
     try:
         rows = subprocess.check_output(
             ["git", "--git-dir", str(common), "worktree", "list", "--porcelain", "-z"],

@@ -50,6 +50,15 @@ def retired(ctx, sid, changes):
     }
     if compact != seat:
         changes[key] = compact
+    compact_receiver = {
+        k: v
+        for k, v in receiver.items()
+        if k not in {"native", "harness", "model", "effort"}
+    }
+    if receiver != compact_receiver:
+        changes["execution/" + execution] = compact_receiver
+    if ctx.get("watch-mode/execution/" + execution):
+        changes["watch-mode/execution/" + execution] = None
     protocol = "protocol/" + execution
     if ctx.get(protocol) is not None:
         changes[protocol] = None

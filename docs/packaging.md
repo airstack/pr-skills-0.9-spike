@@ -39,3 +39,21 @@ Set both `AOS_SEAT` and `AOS_EXECUTION` for a bound caller. Only an unbound
 caller can supply `--operator` explicitly. No call installs or updates code.
 Only advisory `hook` calls return quietly on launch failure or timeout.
 Use `verify` and `prepare` for full checks outside the command path.
+
+## Change writers on an enrolled store
+
+For a compatible database format, pause the fleet, stop the watcher and
+confirm that all previous writers and receivers have stopped. Resolve
+outstanding effects, leases and handoffs through the original runtime first.
+Prepare the target checkout. Run its launcher as an unbound local operator.
+
+```sh
+.aos-pr-skills/aos --operator fleet upgrade
+.aos-pr-skills/aos --operator fleet upgrade --apply DIGEST --stopped
+```
+
+Compare the fleet, source and target pins in the preview before applying.
+The apply step checks the service lock, fleet pause, exact revision and
+delivery generation together. A stale preview needs a fresh inspection.
+The authority retains the epoch, grants no new permissions and leaves the
+pause in force. A storage format change requires a separate migration.

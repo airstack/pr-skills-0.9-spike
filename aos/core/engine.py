@@ -11,6 +11,7 @@ from .api import Context, Refused, Request, Result, encode
 from .identity import actor_for, guard
 from .registry import digest
 from .state import Conflict, State
+from .tracing import cause
 
 request_decoder = msgspec.json.Decoder(Request)
 
@@ -19,6 +20,7 @@ class Authority:
     def __init__(self, store, registry, caller):
         self.store = store
         self.registry = registry
+        store.writer_pin = registry.pin
         self.caller = caller
         self.state = State(store.db, registry.pin)
 
@@ -254,7 +256,10 @@ class Authority:
         history = self.store.history
         if history.path is None:
             return
-        root = str(result.trace)
+        parent = cause.get()
+        depth = parent.depth if parent else 0
+        operation = str(result.trace)
+        root = parent.root if parent else operation
         common = {
             "aos": 1,
             "v": 1,
@@ -269,9 +274,9 @@ class Authority:
         rows = [
             dict(
                 common,
-                id=root,
-                parent=None,
-                depth=0,
+                id=operation,
+                parent=parent.parent if parent else None,
+                depth=depth,
                 type="operation.received",
                 data={"op": op.name if op else "unknown"},
             )
@@ -281,8 +286,8 @@ class Authority:
                 dict(
                     common,
                     id=str(uuid4()),
-                    parent=root,
-                    depth=1,
+                    parent=operation,
+                    depth=depth + 1,
                     type=op.event,
                     data={"rev": result.rev, "key": result.key},
                 )
@@ -291,8 +296,8 @@ class Authority:
             dict(
                 common,
                 id=str(uuid4()),
-                parent=root,
-                depth=1,
+                parent=operation,
+                depth=depth + 1,
                 type="operation.completed",
                 data={
                     "outcome": result.outcome,

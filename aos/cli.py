@@ -11,6 +11,7 @@ from .core.commands import commands as core_commands
 from .core.context import Workspace
 from .core.enrollment import inspect, location
 from .core.identity import OPERATOR
+from .core.tracing import attach
 from .plugins import decode
 from .plugins.board.commands import board
 from .plugins.board.repository import lookup
@@ -19,11 +20,13 @@ from .plugins.commands import commands as domain_commands
 from .plugins.issues.commands import commands as issues_commands
 from .plugins.landing.commands import landing
 from .plugins.migration.commands import migration
+from .plugins.project.commands import commands as project_commands
 from .plugins.rounds.commands import review
 from .plugins.runtime.commands import commands as runtime_commands
 from .plugins.scheduler.commands import scheduler
 from .plugins.supervision.commands import commands as supervision_commands
 from .plugins.tags.commands import tag
+from .plugins.telemetry.commands import commands as telemetry_commands
 from .plugins.threads.commands import thread
 from .plugins.workspace.commands import commands as workspace_commands
 
@@ -124,12 +127,17 @@ for command in (
     *issues_commands,
     *supervision_commands,
     *domain_commands,
+    *project_commands,
+    *telemetry_commands,
     *core_commands,
     *capture_commands,
 ):
     if command.name in cli.commands:
         raise RuntimeError(f"duplicate command {command.name}")
     cli.add_command(command)
+
+
+attach(cli)
 
 
 def main():

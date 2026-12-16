@@ -113,20 +113,23 @@ def stage(staging, destination, repository, node, registry, decode, *, populate=
     """Build an unpublished authority. The caller owns cutover checks and rename."""
     from .engine import Authority
     from .identity import OPERATOR
+    from .local_config import primary, settings
     from .store import Store
 
     machine = host()
+    home = primary(destination.parent)
+    alias = settings(home, home).get("AOS_MACHINE_ALIAS") or None
     if staging.exists() or staging.is_symlink() or not node or not repository:
         raise Refused("fleet.invalid_staging")
     with closing(Store(staging, decode)) as store:
         authority = Authority(store, registry, OPERATOR)
         with store.db as db:
             db.execute(
-                "CREATE TABLE enrollment(singleton INTEGER PRIMARY KEY CHECK(singleton=1),host TEXT,repo TEXT,node TEXT,location TEXT,format INTEGER)"
+                "CREATE TABLE enrollment(singleton INTEGER PRIMARY KEY CHECK(singleton=1),host TEXT,repo TEXT,node TEXT,location TEXT,format INTEGER,primary_alias TEXT)"
             )
             db.execute(
-                "INSERT INTO enrollment VALUES(1,?,?,?,?,1)",
-                (machine, repository.lower(), node, str(destination)),
+                "INSERT INTO enrollment VALUES(1,?,?,?,?,1,?)",
+                (machine, repository.lower(), node, str(destination), alias),
             )
         if populate is not None:
             populate(authority)

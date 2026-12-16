@@ -6,6 +6,8 @@ from .enqueue import enqueue
 from .gates import gates
 from .merge import merge
 from .reconcile import reconcile
+from .status import status
+from .withdraw import withdraw
 
 
 @click.group()
@@ -17,5 +19,5 @@ def landing():
     """
 
 
-for command in (enqueue, gates, claim, begin, merge, reconcile):
+for command in (enqueue, gates, claim, begin, merge, reconcile, status, withdraw):
     landing.add_command(command)

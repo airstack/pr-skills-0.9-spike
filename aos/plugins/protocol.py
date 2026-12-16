@@ -1,7 +1,11 @@
 """Persist the digest of completed reads once per execution and policy revision."""
 
+from typing import get_args
+
 from aos.core.api import Operation, Refused, Wire
 from aos.core.types import Head, Number
+
+from .seats import Role
 
 
 class Completion(Wire):
@@ -29,7 +33,7 @@ def complete(ctx, p):
     return current
 
 
-roles = ("director", "coordinator", "owner", "reviewer", "merger", "implementer")
+roles = get_args(Role)
 operations = (
     Operation(
         "protocol.complete",

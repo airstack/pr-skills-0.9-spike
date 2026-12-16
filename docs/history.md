@@ -76,3 +76,19 @@ aos events clear --yes
 ```
 
 `prune` and `clear` also remove the pre-0.9 `event` table.
+
+## Read one bounded export
+
+The first page fixes a high-water mark. Follow `cursor` while `more` is
+true. Save the final cursor for the next export. Concurrent appends appear
+in the next export, so readers can finish even under continuous writes.
+Pages use `aos: 1` and include each event's local sequence. A missing store
+invalidates an existing cursor. Pruning releases interned names after
+their last retained use.
+
+With `--history`, an ordinary command records its registered name, caller,
+completion code and elapsed time. Operation traces point back to the command.
+No arguments, environment values, transcript text or output are recorded.
+The reader, switch and schema commands do not record themselves. An interrupted
+command or a process replaced by the idle watch client can lack its completion
+record. Use the operation trace and current state to investigate missing outcomes.

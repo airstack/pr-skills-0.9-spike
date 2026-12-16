@@ -18,6 +18,7 @@ from launcher import cache
 
 SOURCE = Path(__file__).resolve().parents[1]
 HOME = ".aos-pr-skills"
+ADAPTER = "pr-telemetry-fleet.py"
 
 
 def require(condition, message):
@@ -49,6 +50,7 @@ def build(checkout):
         "destination must not exist",
     )
     files = {"aos": (SOURCE / "scripts/launcher.py").read_bytes()}
+    files[ADAPTER] = (SOURCE / "scripts" / ADAPTER).read_bytes()
     files.update(("runtime/" + k, v) for k, v in payload(SOURCE))
     lock = manifest(files)
     pin = sha(lock)
@@ -58,6 +60,8 @@ def build(checkout):
             path = stage / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
+        stage.chmod(0o755)
+        (stage / ADAPTER).chmod(0o644)
         (stage / "aos").chmod(0o755)
         (stage / "runtime.lock").write_bytes(lock)
         (stage / "runtime.sha256").write_text(pin + "\n")
@@ -76,7 +80,8 @@ def verify(checkout):
         not launcher.is_symlink() and os.access(launcher, os.X_OK),
         "launcher must be executable",
     )
-    files = {"aos": launcher.read_bytes()}
+    require(not (root / ADAPTER).is_symlink(), "linked telemetry adapter")
+    files = {"aos": launcher.read_bytes(), ADAPTER: (root / ADAPTER).read_bytes()}
     files.update(("runtime/" + k, v) for k, v in payload(root / "runtime"))
     for path in (root / "runtime").rglob("*"):
         require(

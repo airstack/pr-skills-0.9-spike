@@ -113,6 +113,26 @@ esac
             json.loads(run(linked, launcher, "state", "describe", **actor))["fleet"],
             meta["fleet"],
         )
+        snapshot = json.loads(
+            run(
+                linked,
+                sys.executable,
+                "-B",
+                "-E",
+                "-s",
+                "-S",
+                ".aos-pr-skills/pr-telemetry-fleet.py",
+                "status",
+                "--api",
+                "1",
+            )
+        )
+        self.assertEqual(snapshot["fleet"]["id"], meta["fleet"])
+        self.assertEqual(snapshot["coverage"]["native_unknown"], 1)
+        self.assertEqual(
+            json.loads(run(linked, launcher, "--operator", "telemetry", "status")),
+            snapshot,
+        )
         run(linked, launcher, "state", "export", code=2)
         run(linked, launcher, "--operator", "state", "export", code=2, **actor)
         run(linked, launcher, "--as", "lead", "d1", "state", "export", code=2)

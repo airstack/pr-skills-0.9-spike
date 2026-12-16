@@ -19,6 +19,7 @@ class Store:
         self.decode = decode
         self.production = (directory / "managed").exists()
         self.readonly = readonly
+        self.writer_pin = None
         if readonly:
             from .enrollment import inspect
 
@@ -163,6 +164,15 @@ class Store:
     def ack(self, scope: str, token: UUID, caller=None):
         with self.db as db:
             db.execute("BEGIN IMMEDIATE")
+            if self.production and (
+                not self.writer_pin
+                or not db.execute(
+                    "SELECT 1 FROM authority WHERE pin=?", (self.writer_pin,)
+                ).fetchone()
+            ):
+                raise Refused("writer_pin_mismatch")
+            if self.production and (not caller or caller.seat == "operator"):
+                raise Refused("bound_seat_required")
             if scope is None:
                 row = db.execute(
                     "SELECT scope FROM pending WHERE id=?", (token.bytes,)

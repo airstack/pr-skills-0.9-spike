@@ -57,6 +57,8 @@ class Bind(Wire):
     routing_verified: bool = False
     model: Name | None = None
     effort: Name | None = None
+    harness: Literal["claude", "codex"] | None = None
+    native: Route | None = None
 
 
 class Inspect(Wire):
@@ -116,20 +118,43 @@ class Retired(Wire):
     active: bool
 
 
-def register(ctx, seat, execution, route):
+def register(
+    ctx, seat, execution, route, *, harness=None, native=None, model=None, effort=None
+):
     """Claim a single concrete delivery address, rejecting every fenced route."""
     key = "execution/" + execution
     address = "route/" + digest(route)
     if ctx.get(key) or ctx.get(address):
         raise Refused("seat.receiver_in_use_or_fenced")
-    ctx.put(key, {"seat": seat, "active": True, "route": route})
+    protocol, _, address_id = route.partition(":")
+    if protocol in ("claude", "codex") and address_id:
+        if harness not in (None, protocol) or native not in (None, address_id):
+            raise Refused("seat.native_mismatch")
+        harness, native = protocol, address_id
+    if native and not harness:
+        raise Refused("seat.harness_required")
+    receiver = {"seat": seat, "active": True, "route": route}
+    for field, value in (
+        ("started_ms", ctx.now_ms),
+        ("harness", harness),
+        ("native", native),
+        ("model", model),
+        ("effort", effort),
+    ):
+        if value:
+            receiver[field] = value
+    ctx.put(key, receiver)
     ctx.put(address, {"seat": seat, "execution": execution, "active": True})
 
 
 def fence(ctx, row, evidence):
     sid, execution = row["seat"], row["execution"]
     stopped = {"seat": sid, "active": False, "evidence": digest(evidence)}
-    ctx.put("execution/" + execution, {**stopped, "route": row["route"]})
+    current = ctx.get("execution/" + execution) or {}
+    ctx.put(
+        "execution/" + execution,
+        {**current, **stopped, "route": row["route"], "ended_ms": ctx.now_ms},
+    )
     ctx.put("route/" + digest(row["route"]), {**stopped, "execution": execution})
     ctx.rotate_scopes.add("seat/" + sid)
     if row["role"] == "coordinator" and row["lane"]:
@@ -162,6 +187,9 @@ def bind(ctx, p):
     if ctx.production and (not p.route or not p.routing_verified):
         raise Refused("seat.route_required")
     row = {**msgspec.to_builtins(p), "active": True, "route": p.route or p.execution}
+    # Session association belongs to this execution and must never carry to a successor.
+    row.pop("native")
+    row.pop("harness")
     current = ctx.get(key)
     if p.role in roots:
         if p.parent or ctx.actor.role != "operator":
@@ -186,6 +214,11 @@ def bind(ctx, p):
     if current:
         check_frozen(ctx, p.seat)
         if current == row:
+            run = ctx.get("execution/" + p.execution) or {}
+            if (p.harness and run.get("harness") != p.harness) or (
+                p.native and run.get("native") != p.native
+            ):
+                raise Refused("seat.native_mismatch")
             return {"seat": p.seat, "execution": p.execution}
         raise Refused("seat_or_execution_in_use")
     if p.role in ("director", "queue") and ctx.get("fleet/roots"):
@@ -202,7 +235,16 @@ def bind(ctx, p):
         if ctx.get("lane/" + p.lane):
             raise Refused("seat.lane_occupied")
         ctx.put("lane/" + p.lane, {"seat": p.seat})
-    register(ctx, p.seat, p.execution, row["route"])
+    register(
+        ctx,
+        p.seat,
+        p.execution,
+        row["route"],
+        harness=p.harness,
+        native=p.native,
+        model=p.model,
+        effort=p.effort,
+    )
     ctx.put(key, row)
     membership(ctx, row, True)
     if p.role == "implementer":

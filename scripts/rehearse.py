@@ -1,0 +1,494 @@
+"""Exercise the installed candidate against released writers in a temporary repo."""
+
+import argparse
+import io
+import json
+import shutil
+import subprocess
+import sys
+import tarfile
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import package
+
+SOURCE = package.SOURCE
+BASELINE = "dabf6923795c87542c7b6ad9624e4952e808c987"
+HOME = ".aos-pr-skills"
+LAUNCH = HOME + "/aos"
+SCRIPTS = ".agents/skills/pr-protocol/scripts"
+
+# Bind through the released implementation without running setup, telemetry or
+# model discovery. Simulated sessions have no running receivers.
+BIND = """
+import json,sys
+from argparse import Namespace
+sys.path.insert(0, sys.argv[1])
+from aos_binding import bind
+role, sid = sys.argv[2:]
+args = Namespace(new=not sid, seat=sid, request=role)
+if not sid:
+    args.model='fixture'
+    args.effort='medium'
+seat, execution=bind(args,role)
+print(json.dumps({"AOS_AGENT":seat["id"], "AOS_EXECUTION":execution["id"], "AOS_SKILL":role}))
+"""
+
+# Run the migration and readback inside the prepared environment so its exact
+# writer pin, registry and packaged imports are exercised.
+CONVERT = """
+import json,sys
+from pathlib import Path
+from aos.core.api import Caller
+from aos.plugins.migration import convert
+from aos.sdk import connect
+src,dst = map(Path,sys.argv[1:3])
+digest,pin,seat,execution=sys.argv[3:]
+report=convert(src,dst,digest)
+if report["blockers"] or not report["converted"]:
+    sys.exit(str(report["blockers"]))
+with connect(dst,Caller(seat,execution)) as sdk:
+    def value(key):
+        return json.loads(sdk.state.read(key)[1])
+    if not sdk.registry.writer.endswith("-"+pin):
+        sys.exit("wrong prepared writer")
+    if not value("control/fleet")["active"] or not value("control/pr/7/merge")["active"]:
+        sys.exit("missing controls")
+    if len(sdk.call("inbox.list",{}).data["items"]) != 1:
+        sys.exit("missing mail")
+    if value("migration/source")["activation"] != "blocked":
+        sys.exit("detached state activated")
+print(json.dumps({"seats":report["seats"], "controls":report["controls"], "messages":report["messages"]}))
+"""
+
+
+PROMOTE = """
+import json, sys
+from pathlib import Path
+from aos.plugins.board.repository import lookup
+from aos.plugins.migration.fence import Fence
+from aos.plugins.migration.promotion import promote
+from aos.core.api import Refused
+source,backup,authority = map(Path,sys.argv[1:4])
+digest,pin=sys.argv[4:6]
+receivers=json.loads(sys.argv[6])
+node=lookup("example/project")
+fence=Fence(source,backup,authority,digest,pin)
+def activate(successors):
+    return promote(fence,checkout=Path.cwd(),repository="example/project",node="R_123",
+                   verified_node=node,successors=successors)
+try:
+    activate({})
+except Refused as exc:
+    if str(exc)!="migration.successors_incomplete" or authority.exists():
+        raise
+else:
+    sys.exit("missing replacements permitted")
+from unittest.mock import patch
+if (source/"fleet.json").read_bytes()!=fence.marker("staged"):
+    sys.exit("premature seal")
+with patch.object(Path,"rename",side_effect=InterruptedError):
+    try:
+        activate(receivers)
+    except InterruptedError:
+        pass
+    else:
+        sys.exit("interruption not exercised")
+try:
+    fence.rollback()
+except Refused as exc:
+    if str(exc)!="migration.stale_fence":
+        raise
+else:
+    sys.exit("unsafe rollback after seal")
+try:
+    activate({})
+except Refused as exc:
+    if str(exc)!="migration.stale_fence":
+        raise
+else:
+    sys.exit("changed plan after seal")
+print(json.dumps(activate(receivers)))
+"""
+
+
+def require(test, reason):
+    if not test:
+        raise SystemExit(reason)
+
+
+class Trial:
+    def __init__(self, root):
+        self.root = root
+        self.primary = root / "consumer"
+        self.stale = root / "linked"
+        self.candidate = root / "candidate"
+        self.source = self.primary / HOME / "state"
+        self.backup = root / "backup"
+        self.authority = self.primary / ".git/aos"
+        self.env = {
+            "HOME": str(root),
+            "PATH": f"{root}:{Path(sys.executable).parent}:/usr/bin:/bin",
+            "GIT_CONFIG_NOSYSTEM": "1",
+            "GIT_ALLOW_PROTOCOL": "file",
+            "GIT_TERMINAL_PROMPT": "0",
+            "AOS_RUNTIME": "claude",
+            "AOS_T3": "1",
+            "AOS_TELEMETRY": "off",
+            "AOS_RUNTIME_CACHE": str(root / "cache"),
+            "AOS_HOST_FILE": str(root / "host"),
+            "PYTHONDONTWRITEBYTECODE": "1",
+        }
+        gh = root / "gh"
+        gh.write_text("""#!/bin/sh
+case "$*" in
+*repos/example/project*) echo '{"node_id":"R_123","full_name":"example/project"}' ;;
+*) exit 1 ;;
+esac
+""")
+        gh.chmod(0o700)
+        for name in ("t3", "pr-telemetry"):
+            stub = root / name
+            stub.write_text("#!/bin/sh\nexit 1\n")
+            stub.chmod(0o700)
+
+    def run(self, cwd, *args, actor=None, fail=False):
+        result = subprocess.run(
+            args,
+            cwd=cwd,
+            env=self.env | (actor or {}),
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+            timeout=30,
+        )
+        require(
+            bool(result.returncode) == fail,
+            f"unexpected exit {result.returncode} ({args[0]}): "
+            + (result.stderr + result.stdout).decode(errors="replace")[-500:],
+        )
+        return result.stdout + result.stderr if fail else result.stdout
+
+    def setup(self, upstream):
+        commit = (
+            self.run(upstream, "git", "rev-parse", "--verify", "v0.8.5^{commit}")
+            .decode()
+            .strip()
+        )
+        require(commit == BASELINE, "unexpected v0.8.5 tag")
+        archive = self.run(upstream, "git", "archive", commit, "skills")
+        self.primary.mkdir()
+        with tarfile.open(fileobj=io.BytesIO(archive)) as data:
+            data.extractall(self.primary / ".agents", filter="data")
+        config = self.primary / HOME / "config"
+        config.mkdir(parents=True)
+        protocol = self.primary / ".agents/skills/pr-protocol"
+        shutil.copy2(protocol / "tools/aos.py", self.primary / LAUNCH)
+        shutil.copy2(protocol / "tests/fixture.pr-skills.env", config / "pr-skills.env")
+        (self.primary / HOME / ".gitignore").write_text("/state/\n")
+        for args in (
+            ("init", "-q"),
+            ("add", "."),
+            (
+                "-c",
+                "user.name=Test",
+                "-c",
+                "user.email=test@example.invalid",
+                "commit",
+                "-qm",
+                "release",
+            ),
+            ("worktree", "add", "-qd", self.stale),
+        ):
+            self.run(self.primary, "git", *args)
+        self.run(
+            self.primary,
+            LAUNCH,
+            "seats",
+            "init",
+            "example/project",
+            "--alias",
+            "fixture",
+        )
+        self.director = self.bind(self.primary, "pr-director", "")
+        lane = (
+            self.run(
+                self.primary,
+                LAUNCH,
+                "seats",
+                "assign",
+                "pr-coordinator",
+                "--parent",
+                self.director["AOS_AGENT"],
+                "--request",
+                "dispatch",
+                "--lane",
+                "dev",
+                "--board",
+                "99",
+                actor=self.director,
+            )
+            .decode()
+            .split("|")[1]
+        )
+        lane = lane.strip()
+        self.lane = self.bind(self.stale, "pr-coordinator", lane)
+        self.run(
+            self.primary,
+            LAUNCH,
+            "message",
+            "send",
+            "--seat",
+            lane,
+            "Fixture",
+            actor=self.director,
+        )
+        self.run(
+            self.primary,
+            LAUNCH,
+            "fleet",
+            "hold",
+            "--pr",
+            "7",
+            "--action",
+            "merge",
+            "Check",
+            actor=self.director,
+        )
+        self.run(
+            self.primary,
+            LAUNCH,
+            "fleet",
+            "pause",
+            "--fleet",
+            "Upgrade",
+            actor=self.director,
+        )
+        shutil.copytree(self.source, self.backup)
+        print(
+            "PASS v0.8.5 launcher, director, linked coordinator, message, merge hold and fleet pause"
+        )
+
+    def bind(self, cwd, role, seat):
+        actor = {"CLAUDE_CODE_SESSION_ID": role, "T3CODE_THREAD_ID": "fixture-" + role}
+        return actor | json.loads(
+            self.run(
+                cwd, sys.executable, "-B", "-c", BIND, SCRIPTS, role, seat, actor=actor
+            )
+        )
+
+    def check_stale(self):
+        for command in (
+            (LAUNCH, "seats", "end", "--seat", self.lane["AOS_AGENT"]),
+            (
+                sys.executable,
+                SCRIPTS + "/aos-message.py",
+                "send",
+                "--seat",
+                self.director["AOS_AGENT"],
+                "late",
+            ),
+        ):
+            out = self.run(self.stale, *command, actor=self.lane, fail=True)
+            require(
+                b"incompatible or pending fleet schema" in out,
+                "stale writer was not refused by schema " + repr(out[:250]),
+            )
+
+    def exercise(self):
+        from aos.plugins.migration import inspect
+        from aos.plugins.migration.fence import Fence
+
+        pin = package.build(self.candidate)
+        self.run(
+            self.root,
+            sys.executable,
+            SOURCE / "scripts/package.py",
+            "prepare",
+            self.candidate,
+        )
+        before = inspect(self.backup)
+        require(not before["blockers"], str(before["blockers"]))
+        fence = Fence(self.source, self.backup, self.authority, before["digest"], pin)
+        for phase in ("rollback", "seal"):
+            fence.prepare(receivers_stopped=True)
+            self.check_stale()
+            stage = self.candidate / HOME
+            for path in stage.iterdir():
+                path.rename(self.primary / HOME / path.name)
+            require(package.verify(self.primary) == pin, "bad candidate")
+            require(
+                b"Commands" in self.run(self.primary, LAUNCH, "--help"),
+                "launcher unavailable",
+            )
+            self.check_stale()
+            if phase == "rollback":
+                self.run(self.primary, LAUNCH, "--operator", "host", "enroll")
+                self.refuse_init()
+                for path in (self.primary / HOME).iterdir():
+                    if path.name in (
+                        "runtime",
+                        package.ADAPTER,
+                        "runtime.lock",
+                        "runtime.sha256",
+                        "aos",
+                    ):
+                        path.rename(stage / path.name)
+                shutil.copy2(self.stale / LAUNCH, self.primary / LAUNCH)
+                fence.rollback()
+                require(inspect(self.source) == before, "state changed on rollback")
+                for checkout in (self.primary, self.stale):
+                    require(
+                        not self.run(
+                            checkout,
+                            "git",
+                            "status",
+                            "--porcelain",
+                            "--untracked-files=all",
+                        ),
+                        "rollback residue",
+                    )
+                self.run(self.stale, LAUNCH, "seats", "inventory", actor=self.lane)
+                old = (self.source / "fleet.json").stat().st_ino
+                self.run(
+                    self.stale,
+                    sys.executable,
+                    "-B",
+                    "-c",
+                    "import sys; sys.path.insert(0,sys.argv[1]); import aos_state\nwith aos_state.transaction(): pass",
+                    SCRIPTS,
+                    actor=self.lane,
+                )
+                require(
+                    old != (self.source / "fleet.json").stat().st_ino
+                    and inspect(self.source) == before,
+                    "old writer failed after rollback",
+                )
+                print(
+                    "PASS old writers refused before and after install, clean rollback, old writer restored"
+                )
+            else:
+                python = self.root / "cache" / pin / "bin/python"
+                counts = json.loads(
+                    self.run(
+                        self.root,
+                        python,
+                        "-I",
+                        "-B",
+                        "-c",
+                        CONVERT,
+                        self.backup,
+                        self.root / "detached",
+                        before["digest"],
+                        pin,
+                        self.lane["AOS_AGENT"],
+                        self.lane["AOS_EXECUTION"],
+                    )
+                )
+                require(
+                    counts == {"seats": 2, "messages": 1, "controls": 2},
+                    "conversion counts",
+                )
+                self.check_stale()
+                self.refuse_init()
+                print("PASS installed candidate conversion and guarded bootstrap")
+                self.promote(python, fence)
+
+    def refuse_init(self):
+        result = self.run(
+            self.primary,
+            LAUNCH,
+            "--operator",
+            "fleet",
+            "init",
+            "--repo",
+            "example/project",
+            fail=True,
+        )
+        require(
+            b"fleet.migration_required" in result and not self.authority.exists(),
+            "dual authority risk: " + repr(result[:250]),
+        )
+
+    def promote(self, python, fence):
+        receivers = {}
+        for name, actor in (("lead", self.director), ("lane", self.lane)):
+            receivers[actor["AOS_AGENT"]] = {
+                "previous": actor["AOS_EXECUTION"],
+                "execution": "new-" + name,
+                "route": "t3:fresh-" + name,
+                "identity": "fixture-" + name,
+                "shutdown": "stopped-" + name,
+                "routing_verified": True,
+            }
+        self.run(
+            self.primary,
+            python,
+            "-I",
+            "-B",
+            "-c",
+            PROMOTE,
+            self.source,
+            self.backup,
+            self.authority,
+            fence.digest,
+            fence.pin,
+            json.dumps(receivers),
+        )
+        self.check_stale()
+        actor = {
+            "AOS_SEAT": self.lane["AOS_AGENT"],
+            "AOS_EXECUTION": self.lane["AOS_EXECUTION"],
+        }
+        result = self.run(
+            self.primary, LAUNCH, "call", "inbox.list", "{}", actor=actor, fail=True
+        )
+        require(b"stale_execution" in result, "old execution still active")
+        actor["AOS_EXECUTION"] = "new-lane"
+        mail = json.loads(
+            self.run(self.primary, LAUNCH, "call", "inbox.list", "{}", actor=actor)
+        )
+        require(len(mail["data"]["items"]) == 1, "missing pending message")
+        exported = json.loads(
+            self.run(
+                self.primary, LAUNCH, "--operator", "state", "export", "--limit", "100"
+            )
+        )
+        current = {row["key"]: row["value"] for row in exported["resources"]}
+        require(
+            current["control/fleet"]["active"]
+            and current["control/pr/7/merge"]["active"],
+            "missing controls",
+        )
+        require(current["migration/source"]["activation"] == "paused", "wrong phase")
+        for key in ("aos", package.ADAPTER, "runtime.lock", "runtime.sha256"):
+            shutil.copy2(self.primary / HOME / key, self.stale / HOME / key)
+        shutil.copytree(self.primary / HOME / "runtime", self.stale / HOME / "runtime")
+        require(package.verify(self.stale) == fence.pin, "linked pin mismatch")
+        linked = json.loads(
+            self.run(self.stale, LAUNCH, "call", "inbox.list", "{}", actor=actor)
+        )
+        require(linked["data"] == mail["data"], "inconsistent shared mail")
+        print(
+            "PASS interrupted promotion, exact retry, old executions fenced, paused seats and pending mail preserved"
+        )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--upstream",
+        type=Path,
+        default=SOURCE.parent / "pr-skills",
+        help="Local pr-skills Git checkout with v0.8.5",
+    )
+    args = parser.parse_args()
+    sys.path.insert(0, str(SOURCE))
+    with TemporaryDirectory() as temp:
+        trial = Trial(Path(temp))
+        trial.setup(args.upstream.resolve())
+        trial.exercise()
+
+
+if __name__ == "__main__":
+    main()

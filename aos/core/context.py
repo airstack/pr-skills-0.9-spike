@@ -60,6 +60,13 @@ class Workspace:
         try:
             self.root.parent.mkdir(mode=0o700, exist_ok=True)
             with closing(Store(self.root, self.decode, self.history)) as store:
+                if self.managed:
+                    if not store.production:
+                        raise Refused("fleet.unenrolled")
+                    config = self.root / "plugins.json"
+                    store.writer_pin = self.registry(
+                        config.read_bytes() if config.exists() else None
+                    ).pin
                 result = {}
                 yield store, result
                 emit(

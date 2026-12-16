@@ -1,14 +1,17 @@
 """Disposable v0.8.5 snapshots. Never open a live repo or use a forge."""
 
 import json
+import shutil
 import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
 from pathlib import Path
+from unittest.mock import patch
 
-from aos.core.api import Caller
+from aos.core.api import Caller, Refused
 from aos.plugins.migration import convert, inspect
+from aos.plugins.migration.fence import Fence, locked
 from aos.sdk import connect
 
 
@@ -157,3 +160,63 @@ class Migration(unittest.TestCase):
             inspect(self.src)["blockers"], ["seat.receiver_in_use_or_fenced"]
         )
         self.assertFalse(self.dest.exists())
+
+    def fence(self, pause=True):
+        if pause:
+            with closing(sqlite3.connect(self.src / "inbox.sqlite3")) as db:
+                db.executescript("""
+                INSERT INTO message VALUES (4,'fleet','*','pause','control',NULL,'lead','e-lead','t','Cutover',0);
+                INSERT INTO current VALUES(4,1);
+                """)
+        backup = shutil.copytree(self.src, self.root / "backup")
+        return Fence(
+            self.src,
+            backup,
+            self.root / "authority",
+            inspect(backup)["digest"],
+            "a" * 64,
+        )
+
+    def test_old_writer_lock_exact_rollback_and_final_seal(self):
+        fence = self.fence()
+        current = self.src / "fleet.json"
+        original = current.read_bytes()
+        with locked(self.src), self.assertRaisesRegex(Refused, "fleet_busy"):
+            fence.prepare(receivers_stopped=True)
+        with self.assertRaisesRegex(Refused, "receivers_running"):
+            fence.prepare(receivers_stopped=False)
+        self.assertEqual(current.read_bytes(), original)
+        with patch("os.replace", side_effect=OSError), self.assertRaises(OSError):
+            fence.prepare(receivers_stopped=True)
+        self.assertEqual(current.read_bytes(), original)
+        fence.prepare(receivers_stopped=True)
+        with patch("os.replace", side_effect=OSError), self.assertRaises(OSError):
+            fence.rollback()
+        self.assertEqual(current.read_bytes(), fence.marker("staged"))
+        fence.rollback()
+        self.assertEqual(current.read_bytes(), original)
+        self.assertEqual(inspect(self.src), inspect(fence.backup))
+        fence.prepare(receivers_stopped=True)
+        current.write_bytes(fence.marker("sealed-commitment"))
+        with self.assertRaisesRegex(Refused, "stale_fence"):
+            fence.rollback()
+        self.assertEqual(current.read_bytes(), fence.marker("sealed-commitment"))
+
+    def test_fence_refuses_free_text_pause(self):
+        with self.assertRaisesRegex(Refused, "pause_required"):
+            self.fence(False).prepare(receivers_stopped=True)
+
+    def test_never_reopen_after_drift_or_another_authority(self):
+        fence = self.fence()
+        fence.prepare(receivers_stopped=True)
+        fence.authority.mkdir()
+        with self.assertRaisesRegex(Refused, "authority_exists"):
+            fence.rollback()
+        fence.authority.rmdir()
+        (self.src / "fleet/director.md").write_text("unexpected edit")
+        with self.assertRaisesRegex(Refused, "source_changed"):
+            fence.rollback()
+        (fence.backup / "fleet.json").write_text("{}")
+        with self.assertRaisesRegex(Refused, "backup_changed"):
+            fence.rollback()
+        self.assertEqual((self.src / "fleet.json").read_bytes(), fence.marker("staged"))

@@ -1,8 +1,10 @@
 import click
 
 from .attest import attest
+from .classification import classification
 from .classify import classify
 from .plan import plan
+from .status import status
 from .verify import verify
 
 
@@ -15,5 +17,5 @@ def review():
     """
 
 
-for command in (classify, plan, attest, verify):
+for command in (classify, plan, attest, verify, classification, status):
     review.add_command(command)

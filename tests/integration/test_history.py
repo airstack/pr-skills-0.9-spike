@@ -125,6 +125,21 @@ class HistoryTest(unittest.TestCase):
                 result = CliRunner().invoke(events, [*filter(None, [name]), "--help"])
             self.assertIn("Example", result.output)
 
-
-if __name__ == "__main__":
-    unittest.main()
+    def test_export_stops_at_original_tail_and_atoms_expire(self):
+        batch = [event() for _ in range(5)]
+        for i, item in enumerate(batch):
+            item["actor"]["execution"] = f"execution-{i}"
+        self.log.append(batch[:4])
+        page = self.log.read(limit=2)
+        self.assertTrue(page["more"])
+        self.log.append(batch[4:])
+        end = self.log.read(page["cursor"], limit=2)
+        self.assertFalse(end["more"])
+        self.assertEqual([r["seq"] for r in end["events"]], [3, 4])
+        self.assertEqual(self.log.read(end["cursor"])["events"][0]["seq"], 5)
+        self.log.prune(older_than_hours=0)
+        with closing(sqlite3.connect(self.path)) as db:
+            self.assertEqual(db.execute("SELECT count(*) FROM atom").fetchone()[0], 0)
+        self.path.unlink()
+        with self.assertRaises(StaleCursor):
+            self.log.read(end["cursor"])

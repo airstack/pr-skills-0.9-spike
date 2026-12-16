@@ -22,7 +22,7 @@ def unique(fields):
     return result
 
 
-def fingerprint(root):
+def fingerprint(root, *, fleet_override=None):
     require(root.is_dir() and not root.is_symlink(), "invalid_source")
     result = hashlib.sha256()
     for name in ("fleet.json", "fleet/director.md", "inbox.sqlite3"):
@@ -32,7 +32,10 @@ def fingerprint(root):
             require(path.is_file(), "invalid_file")
             with path.open("rb") as source:
                 result.update(name.encode())
-                result.update(hashlib.file_digest(source, "sha256").digest())
+                if name == "fleet.json" and fleet_override is not None:
+                    result.update(hashlib.sha256(fleet_override).digest())
+                else:
+                    result.update(hashlib.file_digest(source, "sha256").digest())
     for suffix in ("-wal", "-shm", "-journal"):
         path = root / ("inbox.sqlite3" + suffix)
         require(not path.exists() and not path.is_symlink(), "unclosed_inbox")

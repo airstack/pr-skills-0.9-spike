@@ -17,6 +17,14 @@ bind = command(
     click.option("--parent", help="Supervising seat for a child."),
     *scope(),
     *routing(),
+    click.option(
+        "--harness",
+        type=click.Choice(["claude", "codex"]),
+        help="Provider of the verified native ID.",
+    ),
+    click.option(
+        "--native", help="Claude session or Codex thread ID for this execution only."
+    ),
     click.option("--model", help="Canonical assigned model ID."),
     click.option("--effort", help="Approved effort."),
 )

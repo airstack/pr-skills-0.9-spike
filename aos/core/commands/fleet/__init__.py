@@ -1,6 +1,7 @@
 import click
 
 from .init import init
+from .upgrade import upgrade
 
 
 @click.group()
@@ -13,3 +14,4 @@ def fleet():
 
 
 fleet.add_command(init)
+fleet.add_command(upgrade)

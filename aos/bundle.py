@@ -16,6 +16,7 @@ from .plugins import (
     inbox,
     issues,
     landing,
+    project,
     protocol,
     retention,
     rounds,
@@ -30,6 +31,12 @@ from .plugins import (
 )
 
 bundled = (
+    Plugin(
+        "local-project",
+        "project",
+        project.operations,
+        requires=("scheduler", "workspace", "landing", "issue", "review"),
+    ),
     Plugin(
         "local-supervision",
         "supervision",

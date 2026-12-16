@@ -122,11 +122,12 @@ def _row(event):
 
 
 def _wire(row):
-    _seq, id_, root, parent, depth, type_, at_ms, fleet, epoch = row[:9]
+    seq, id_, root, parent, depth, type_, at_ms, fleet, epoch = row[:9]
     producer, seat, execution, scope, data = row[9:]
     return {
         "aos": 1,
         "v": 1,
+        "seq": seq,
         "id": str(uuid.UUID(bytes=id_)),
         "root": str(uuid.UUID(bytes=root)),
         "parent": None if parent is None else str(uuid.UUID(bytes=parent)),
@@ -256,6 +257,23 @@ class History:
             if not db.execute("SELECT 1 FROM sqlite_master").fetchone():
                 db.execute("PRAGMA auto_vacuum=INCREMENTAL")  # before any table
             db.executescript(SCHEMA)
+            if not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='last_use'"
+            ).fetchone():
+                # Pruning removes a prefix, so only the last use matters.
+                db.executescript("""
+                    BEGIN IMMEDIATE;
+                    CREATE TABLE IF NOT EXISTS last_use(id INTEGER PRIMARY KEY, seq INTEGER NOT NULL);
+                    CREATE INDEX IF NOT EXISTS last_seq ON last_use(seq);
+                    INSERT OR REPLACE INTO last_use
+                        SELECT id,max(seq) FROM (
+                            SELECT type AS id,seq FROM entry UNION ALL
+                            SELECT seat,seq FROM entry UNION ALL
+                            SELECT execution,seq FROM entry UNION ALL
+                            SELECT scope,seq FROM entry) GROUP BY id;
+                    DELETE FROM atom WHERE id NOT IN (SELECT id FROM last_use);
+                    COMMIT;
+                """)
             self._ready = True
         return db
 
@@ -274,6 +292,7 @@ class History:
                     ).fetchone()[0]
                 return atoms[text]
 
+            latest = {}
             first = stored = 0
             for row in rows:
                 if row[5] < clear_ms:
@@ -303,6 +322,16 @@ class History:
                 if cursor.rowcount:  # a repeated ID is ignored
                     first = first or cursor.lastrowid
                     stored += 1
+                    for value in (type_, seat, execution, scope):
+                        latest[atoms[value]] = cursor.lastrowid
+            db.executemany(
+                "INSERT OR REPLACE INTO last_use VALUES(?,?)", latest.items()
+            )
+            # A duplicate ID with unrelated fields cannot retain new atoms.
+            db.executemany(
+                "DELETE FROM atom WHERE id=? AND NOT EXISTS (SELECT 1 FROM last_use WHERE id=atom.id)",
+                ((a,) for a in atoms.values() if a not in latest),
+            )
             if first and self._unnoted:
                 db.executemany(
                     "INSERT INTO gap VALUES(?,?,?,?)",
@@ -352,6 +381,11 @@ class History:
             count = 0
             if cut:
                 count = db.execute("DELETE FROM entry WHERE seq<=?", (cut,)).rowcount
+                db.execute(
+                    "DELETE FROM atom WHERE id IN (SELECT id FROM last_use WHERE seq<=?)",
+                    (cut,),
+                )
+                db.execute("DELETE FROM last_use WHERE seq<=?", (cut,))
                 db.execute("DELETE FROM gap WHERE before<=?", (cut,))
                 db.execute(
                     "INSERT INTO gap VALUES(?, 'pruned', ?, ?)", (cut, count, _now())
@@ -406,6 +440,7 @@ class History:
                     "DELETE FROM entry",
                     "DELETE FROM gap",
                     "DELETE FROM atom",
+                    "DELETE FROM last_use",
                     "UPDATE meta SET v=lower(hex(randomblob(4))) WHERE k='generation'",
                 ):
                     db.execute(sql)
@@ -449,24 +484,36 @@ class History:
         """Page events in append order. Filters scope the returned cursor."""
         limit = max(1, min(int(limit), 1000))
         tag = _scope_tag(fleet, epoch, producer)
-        page = {"events": [], "gaps": [], "cursor": after}
+        page = {"aos": 1, "events": [], "gaps": [], "cursor": after, "more": False}
         db = self._reader()
         if db is None:
+            if after is not None:
+                raise StaleCursor("history disappeared")
             return page
         with closing(db):
             generation, floor = (self._meta(db, "generation"), self._meta(db, "floor"))
             start = 0
+            high = max(
+                floor,
+                db.execute("SELECT coalesce(max(seq),0) FROM entry").fetchone()[0],
+            )
             if after is not None:
                 try:
-                    gen, seq, scoped = after.split(".")
+                    gen, seq, scoped, *end = after.split(".")
                     start = int(seq)
+                    if end:
+                        if len(end) != 1 or not start < int(end[0]) <= high:
+                            raise ValueError
+                        high = int(end[0])
+                    if not 0 <= start <= high:
+                        raise ValueError
                 except (AttributeError, ValueError):
                     raise StaleCursor("malformed cursor") from None
                 if gen != generation or scoped != tag:
                     raise StaleCursor("cursor is from another generation or scope")
                 if start < floor:
                     raise StaleCursor("events after this cursor were pruned")
-            where, args = ["e.seq > ?"], [start]
+            where, args = ["e.seq > ?", "e.seq <= ?"], [start, high]
             for column, value, convert in (
                 ("fleet", fleet, lambda v: uuid.UUID(v).bytes),
                 ("epoch", epoch, int),
@@ -477,28 +524,22 @@ class History:
                     args.append(convert(value))
             rows = db.execute(
                 f"{READ} WHERE {' AND '.join(where)} ORDER BY e.seq LIMIT ?",
-                (*args, limit),
+                (*args, limit + 1),
             ).fetchall()
-            # Gaps are global and reported to every scope.
-            end = rows[-1][0] if len(rows) == limit else None
+            page["more"] = len(rows) > limit
+            rows = rows[:limit]
+            last = rows[-1][0] if page["more"] else high
             gaps = db.execute(
-                "SELECT before, kind, count, at_ms FROM gap WHERE before > ?"
-                + (" AND before <= ?" if end else "")
-                + " ORDER BY before",
-                (start, end) if end else (start,),
+                "SELECT before,kind,count,at_ms FROM gap WHERE before>? AND before<=? ORDER BY before",
+                (start, last),
             ).fetchall()
-            last = max([start, *(r[0] for r in rows), *(g[0] for g in gaps)])
-            if end is None:
-                # A short page reached the end of the log at this moment.
-                last = max(
-                    last,
-                    db.execute("SELECT coalesce(max(seq), 0) FROM entry").fetchone()[0],
-                )
             page["events"] = [_wire(r) for r in rows]
             page["gaps"] = [
                 {"before": b, "kind": k, "count": n, "at_ms": t} for b, k, n, t in gaps
             ]
-            page["cursor"] = f"{generation}.{last}.{tag}"
+            page["cursor"] = f"{generation}.{last}.{tag}" + (
+                f".{high}" if page["more"] else ""
+            )
         return page
 
     def trace(self, event_id):

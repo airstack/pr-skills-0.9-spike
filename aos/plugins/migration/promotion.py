@@ -1,0 +1,193 @@
+"""Restricted authority publication for the isolated rehearsal. No CLI binding."""
+
+import os
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+import msgspec
+
+from aos.bundle import registry
+from aos.core import enrollment
+from aos.core.api import Name, Wire
+from aos.core.preflight import previous_stores
+from aos.core.registry import digest
+from aos.plugins import decode, inbox, seats
+
+from .fence import locked, replace
+from .restore import populate
+from .snapshot import load, report, require
+
+
+class Successor(Wire):
+    previous: Name
+    execution: Name
+    identity: Name
+    route: seats.Route
+    shutdown: Name
+    routing_verified: bool
+
+
+def verify_files(directory, executions):
+    allowed = {"fleet.json", "fleet.lock", "inbox.sqlite3", "fleet", "fleet/seats"}
+    hints = {"fleet/seats/" + key + ".pending" for key in executions}
+    for path in directory.rglob("*"):
+        name = path.relative_to(directory).as_posix()
+        require(
+            not path.is_symlink()
+            and (
+                name in allowed
+                or (name in hints and path.is_file() and path.stat().st_size == 0)
+            ),
+            "unresolved_external_store",
+        )
+
+
+def validate(fence, snapshot):
+    # Scope the first rehearsal to a quiescent director and lane supervisors.
+    data = snapshot.fleet
+    allowed = {
+        "aliases",
+        "epoch",
+        "fleet",
+        "history",
+        "inbox",
+        "machine",
+        "migrations",
+        "primary",
+        "repository",
+        "requests",
+        "roots",
+        "schema",
+        "seats",
+    }
+    require(
+        not report(snapshot)["blockers"] and snapshot.digest == fence.digest,
+        "snapshot_changed",
+    )
+    require(
+        set(data) <= allowed
+        and not any(data.get(k) for k in ("aliases", "history", "migrations")),
+        "unsupported_state",
+    )
+    require(
+        len(data["roots"]) == 1
+        and next(iter(data["roots"].values()))
+        == {"issues": [], "kind": "director", "prs": []},
+        "unsupported_root",
+    )
+    ids = set()
+    for row in data["seats"].values():
+        require(
+            row["skill"] in ("pr-director", "pr-coordinator")
+            and row["status"] == "active"
+            and not (row["prs"] or row["issues"])
+            and len(row["executions"]) == 1
+            and row["executions"][0].get("thread")
+            and not row["executions"][0].get("subagent"),
+            "unsupported_receiver",
+        )
+        ids.add(row["executions"][0]["id"])
+    require(
+        any(
+            row["scope"] == "fleet"
+            and row["target"] == "*"
+            and row["slot"] == "pause"
+            and row["op"] == "control"
+            for row in snapshot.mail
+        ),
+        "pause_required",
+    )
+    for directory in (fence.source, fence.backup):
+        verify_files(directory, ids)
+
+
+def renew(ctx, bound, successors, snapshot):
+    require(set(bound) == set(successors), "successors_incomplete")
+    # Fence the original T3 addresses as well as opaque rehearsal aliases.
+    for sid, actor in bound.items():
+        new = successors[sid]
+        require(
+            new.previous == actor.execution
+            and new.routing_verified
+            and new.route.startswith("t3:")
+            and len(new.route) > 3,
+            "receiver_proof",
+        )
+        old = ctx.get("seat/" + sid)
+        seats.fence(ctx, old, new.shutdown)
+        raw = "t3:" + snapshot.fleet["seats"][sid]["executions"][0]["thread"]
+        key = "route/" + digest(raw)
+        require(not ctx.get(key), "duplicate_route")
+        ctx.put(key, ctx.get("route/" + digest(old["route"])))
+    for sid, new in successors.items():
+        seats.register(ctx, sid, new.execution, new.route)
+        key = "seat/" + sid
+        ctx.put(
+            key,
+            {
+                **ctx.get(key),
+                "identity": new.identity,
+                "execution": new.execution,
+                "route": new.route,
+                "routing_verified": True,
+            },
+        )
+        inbox.refresh(ctx, sid)
+
+
+def promote(fence, *, checkout, repository, node, verified_node, successors):
+    """Rebuild from the verified copy. Never accept an editable detached database."""
+    destination = fence.authority
+    selected = registry()
+    require(selected.writer == "aos.1-" + fence.pin, "writer_pin")
+    require(
+        node and node == verified_node and enrollment.location(checkout) == destination,
+        "repository_mismatch",
+    )
+    require(
+        not enrollment.host_path().resolve().is_relative_to(destination.parent),
+        "invalid_host_path",
+    )
+    require(previous_stores(destination.parent) == {fence.source}, "ambiguous_store")
+    snapshot = load(fence.backup)
+    require(snapshot.fleet["repository"] == repository, "repository_mismatch")
+    validate(fence, snapshot)
+    receivers = msgspec.convert(successors, dict[Name, Successor])
+    seal = "sealed-" + digest(
+        [repository, node, selected.pin, enrollment.host(), receivers]
+    )
+    with locked(fence.source):
+        phase = (
+            "staged" if fence.check().read_bytes() == fence.marker("staged") else seal
+        )
+        fence.verify(phase)
+
+    def fill(sdk):
+        populate(
+            sdk,
+            snapshot,
+            rebind=lambda ctx, bound: renew(ctx, bound, receivers, snapshot),
+        )
+
+    with TemporaryDirectory(dir=destination.parent, prefix=".aos-stage-") as tmp:
+        stage = Path(tmp) / "aos"
+        meta = enrollment.stage(
+            stage, destination, repository, node, selected, decode, populate=fill
+        )
+        with locked(fence.source):
+            current, _ = fence.verify(phase)
+            validate(fence, snapshot)
+            require(
+                previous_stores(destination.parent) == {fence.source}, "ambiguous_store"
+            )
+            # The sealed marker binds the exact receiver plan. A retry after an
+            # interrupted rename may republish only this plan.
+            if phase == "staged":
+                replace(current, fence.marker(seal))
+            stage.rename(destination)
+            fd = os.open(destination.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(fd)
+            finally:
+                os.close(fd)
+        return meta

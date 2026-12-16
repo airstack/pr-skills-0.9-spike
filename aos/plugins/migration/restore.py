@@ -277,41 +277,47 @@ def restore(snapshot, directory):
     # These are typed, private domain planners. The caller can never set a
     # resource key or pass a replacement dictionary through the CLI.
     with connect(directory) as sdk:
-        state = sdk.state
-        ctx = Context(None, 0, state.read, state.scan)
-        bound, executions = restore_seats(ctx, snapshot.fleet)
-        restore_assignments(ctx, snapshot.fleet, bound)
-        restore_mail(ctx, snapshot, bound, executions)
-        ctx.put(
-            "migration/source",
-            {
-                "digest": snapshot.digest,
-                "schema": 1,
-                "activation": "blocked",
-                "epoch": snapshot.fleet["epoch"],
-            },
+        return populate(sdk, snapshot)
+
+
+def populate(sdk, snapshot, *, rebind=None):
+    state = sdk.state
+    ctx = Context(None, 0, state.read, state.scan)
+    bound, executions = restore_seats(ctx, snapshot.fleet)
+    restore_assignments(ctx, snapshot.fleet, bound)
+    restore_mail(ctx, snapshot, bound, executions)
+    if rebind:
+        rebind(ctx, bound)
+    ctx.put(
+        "migration/source",
+        {
+            "digest": snapshot.digest,
+            "schema": 1,
+            "activation": "paused" if rebind else "blocked",
+            "epoch": snapshot.fleet["epoch"],
+        },
+    )
+    signals = [
+        (
+            uuid4(),
+            subject,
+            scope,
+            encode(
+                {
+                    "type": "work.pending",
+                    "reason": reason,
+                    "subject": subject,
+                    "root": uuid4(),
+                    "key": digest([snapshot.digest, subject]),
+                }
+            ),
         )
-        signals = [
-            (
-                uuid4(),
-                subject,
-                scope,
-                encode(
-                    {
-                        "type": "work.pending",
-                        "reason": reason,
-                        "subject": subject,
-                        "root": uuid4(),
-                        "key": digest([snapshot.digest, subject]),
-                    }
-                ),
-            )
-            for scope, reason, subject in sorted(ctx.wakes)
-        ]
-        state.commit(ctx, None, b"{}", signals, monotonic() + 30)
-        require(
-            state.db.execute("PRAGMA integrity_check").fetchall() == [("ok",)],
-            "invalid_destination",
-        )
-        require(sum(sdk.store.counts().values()) == len(signals), "missing_delivery")
-        return len(signals)
+        for scope, reason, subject in sorted(ctx.wakes)
+    ]
+    state.commit(ctx, None, b"{}", signals, monotonic() + 30)
+    require(
+        state.db.execute("PRAGMA integrity_check").fetchall() == [("ok",)],
+        "invalid_destination",
+    )
+    require(sum(sdk.store.counts().values()) == len(signals), "missing_delivery")
+    return len(signals)
