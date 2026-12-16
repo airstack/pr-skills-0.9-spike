@@ -112,9 +112,29 @@ class Empty(Wire):
     pass
 
 
+class ThreadPage(Wire):
+    pr: Number
+    first: Name
+    cursor: str
+    threads: dict[str, bool]
+
+
+class Sweep(Wire):
+    seen: list[Number] = msgspec.field(default_factory=list)
+    after: str | None = None
+    rotation: int = 0
+    gaps: list[Number] = msgspec.field(default_factory=list)
+    issues: list[Number] = msgspec.field(default_factory=list)
+    inventory: bool = True
+    page: ThreadPage | None = None
+
+
 class Snapshot(Wire):
     generation: int
     prs: list[Number]
+    gaps: list[Number] = msgspec.field(default_factory=list)
+    incomplete: bool = False
+    sweep: Sweep | None = None
 
 
 class Sync(Wire):
@@ -122,9 +142,12 @@ class Sync(Wire):
     source: Name
     generation: Number
     rows: tuple[Observe, ...]
+    sweep: Sweep | None = None
 
 
 class Synced(Wire):
     generation: Number
     open: int
     changed: int
+    gaps: list[Number] = msgspec.field(default_factory=list)
+    incomplete: bool = False

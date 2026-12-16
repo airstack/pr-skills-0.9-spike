@@ -53,3 +53,37 @@ class Publication(Wire):
 class Validated(Wire):
     gate_key: Name
     expires_ms: Number | None
+
+
+class Candidate(Wire):
+    pr: Number
+    head: Head
+    plan: Name | None
+    issue: Number
+
+
+class Selection(Wire):
+    phase: Literal[
+        "idle", "busy", "expired", "uncertain", "ready", "offered", "other", "reselect"
+    ]
+    generation: int
+    batch: tuple[Candidate, ...]
+    ticket: Number | None
+    remaining_ms: int
+    incident: Number | None
+    revision: int
+
+
+class Incident(Wire):
+    issue: Number | None
+    revision: Number
+
+
+class Released(Wire):
+    pr: Number
+    generation: Number
+    phase: Literal["released"]
+
+
+class Reminded(Wire):
+    reminded: bool

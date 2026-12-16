@@ -161,7 +161,14 @@ class Supervision(unittest.TestCase):
             "generation": "b",
             "sources": {
                 k: {"state": "ok"}
-                for k in ("board", "pulls", "decisions", "supervision")
+                for k in (
+                    "board",
+                    "pulls",
+                    "decisions",
+                    "supervision",
+                    "landing",
+                    "retention",
+                )
             },
         }
 

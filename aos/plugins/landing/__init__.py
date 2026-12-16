@@ -2,9 +2,67 @@
 
 from aos.core.api import Operation
 
-from . import inputs, outputs, publication, rules, validation
+from . import inputs, outputs, publication, rules, selection, validation
+
+ROOTS = ("director", "queue", "work-on-issue")
 
 operations = (
+    Operation(
+        "landing.remind",
+        inputs.Empty,
+        selection.remind,
+        ("operator",),
+        "landing.deadline.checked",
+        outputs.Reminded,
+        internal=True,
+        replay="resource",
+    ),
+    Operation(
+        "landing.ready",
+        inputs.Select,
+        selection.ready,
+        (*ROOTS, "operator", "merger"),
+        "landing.queue.inspected",
+        outputs.Selection,
+        kind="read",
+    ),
+    Operation(
+        "landing.select",
+        inputs.Select,
+        selection.select,
+        ROOTS,
+        "landing.queue.selected",
+        outputs.Selection,
+        replay="resource",
+    ),
+    Operation(
+        "landing.incident",
+        inputs.Incident,
+        selection.incident,
+        ("director", "operator"),
+        "landing.incident.changed",
+        outputs.Incident,
+        replay="resource",
+    ),
+    Operation(
+        "landing.release",
+        inputs.Release,
+        rules.release,
+        (*ROOTS, "operator"),
+        "landing.lease.released",
+        outputs.Released,
+        replay="resource",
+    ),
+    Operation(
+        "landing.advance",
+        inputs.Advance,
+        rules.advance,
+        ROOTS,
+        "landing.lease.advanced",
+        outputs.Granted,
+        replay="verify",
+        internal=True,
+    ),
     Operation(
         "landing.check",
         inputs.Validate,
@@ -71,6 +129,7 @@ operations = (
         ("owner", "director", "queue", "work-on-issue"),
         "landing.queue.withdrawn",
         outputs.Withdrawn,
+        replay="resource",
     ),
     Operation(
         "landing.enqueue",
@@ -79,6 +138,7 @@ operations = (
         ("owner",),
         "landing.queue.enqueued",
         outputs.Enqueued,
+        replay="resource",
     ),
     Operation(
         "landing.claim",

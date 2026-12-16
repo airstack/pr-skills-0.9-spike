@@ -38,12 +38,24 @@ def count(connection):
     return n
 
 
-def threads(node, fetch):
+def threads(node, fetch, progress=None):
     page = node["reviewThreads"]
     total = count(page)
     cursors = set()
-    ids = set()
-    unresolved = []
+    ids = {}
+    first = (
+        digest([node["number"], node["headRefOid"], page])
+        if progress is not None and page["pageInfo"]["hasNextPage"]
+        else None
+    )
+    resume = progress and progress.get("first") == first
+    if resume:
+        ids.update(progress["threads"])
+        page = {
+            "totalCount": total,
+            "nodes": [],
+            "pageInfo": {"hasNextPage": True, "endCursor": progress["cursor"]},
+        }
     for _ in range(10):
         if count(page) != total:
             raise OSError("review thread count changed")
@@ -56,14 +68,14 @@ def threads(node, fetch):
                 or type(thread["isResolved"]) is not bool
             ):
                 raise OSError("invalid review thread")
-            ids.add(key)
-            if not thread["isResolved"]:
-                unresolved.append(key)
+            ids[key] = thread["isResolved"]
+            if len(ids) > 1000:
+                raise OSError("review thread limit exceeded")
         info = page["pageInfo"]
         if info["hasNextPage"] is False:
             if len(ids) != total:
                 raise OSError("incomplete review threads")
-            return sorted(unresolved)
+            return sorted(k for k, done in ids.items() if not done)
         cursor = info["endCursor"]
         if (
             info["hasNextPage"] is not True
@@ -73,6 +85,10 @@ def threads(node, fetch):
         ):
             raise OSError("invalid review thread cursor")
         cursors.add(cursor)
+        if progress is not None:
+            progress.update(
+                pr=node["number"], first=first, cursor=cursor, threads=ids.copy()
+            )
         next_pr = fetch(THREADS, number=node["number"], cursor=cursor)["pullRequest"]
         if (next_pr["number"], next_pr["headRefOid"]) != (
             node["number"],
@@ -96,7 +112,7 @@ def tail(connection, *, reviews=False):
     return [total, rows]
 
 
-def extract(node, fetch):
+def extract(node, fetch, *, progress=None):
     commits = node["commits"]["nodes"]
     if len(commits) != 1 or commits[0]["commit"]["oid"] != node["headRefOid"]:
         raise OSError("inconsistent CI head")
@@ -114,7 +130,7 @@ def extract(node, fetch):
         [
             tail(node["comments"]),
             tail(node["reviews"], reviews=True),
-            threads(node, fetch),
+            threads(node, fetch, progress),
         ]
     )
     return Signals(
@@ -149,5 +165,18 @@ def wake(ctx, pr, old, current):
             reason = "pr.ci"
         elif before["mergeable"] != after["mergeable"]:
             reason = "pr.mergeability"
-    for seat in {assignment["owner"], assignment["supervisor"]}:
+    seats = {assignment["owner"], assignment["supervisor"]}
+    lease = ctx.get("landing/lease") or {}
+    if (
+        lease.get("phase") == "claimed"
+        and lease.get("pr") == pr
+        and lease.get("expires_ms", 0) > ctx.now_ms
+        and lease.get("merger")
+    ):
+        merger = ctx.get("seat/" + lease["merger"]) or {}
+        if merger.get("active") and merger.get("execution") == lease["execution"]:
+            until = lease["expires_ms"]
+            ctx.valid_until_ms = min(ctx.valid_until_ms or until, until)
+            seats.add(lease["merger"])
+    for seat in seats:
         ctx.notify("seat/" + seat, reason, f"scheduler/change/{pr}")

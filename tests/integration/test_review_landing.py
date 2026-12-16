@@ -390,7 +390,9 @@ class MergeForge(FakeForge):
         return body
 
 
-class Publication(unittest.TestCase):
+class PublicationFixture(unittest.TestCase):
+    prs = (7,)
+
     def setUp(self):
         import os
         from time import time_ns
@@ -398,7 +400,6 @@ class Publication(unittest.TestCase):
 
         from aos.bundle import registry
         from aos.core import enrollment
-        from aos.core.registry import digest
         from aos.plugins import decode
         from aos.plugins.rounds.github import observe
 
@@ -452,7 +453,7 @@ class Publication(unittest.TestCase):
             started_ms=time_ns() // 1_000_000,
             generation=1,
             source="fixture",
-            rows=[row],
+            rows=[{**row, "pr": pr} for pr in self.prs],
         )
         owner = bind(self.root, "owner", "o")
         self.ok(
@@ -461,17 +462,24 @@ class Publication(unittest.TestCase):
             owner="o",
             request="req",
             terminal="land",
-            prs=[7],
+            prs=list(self.prs),
         )
         self.ok(self.root, "scheduler.dispatch", owner="o", request="req")
         bind(owner, "implementer", "i")
         readers = [bind(owner, "reviewer", n) for n in ("r1", "r2", "r3")]
         self.merger = bind(self.root, "merger", "m")
         self.evidence = observe(self.forge, 7, [42], HEAD)
+        self.plans = {pr: self.queue(pr, owner, readers) for pr in self.prs}
+        self.plan = self.plans[7]
+        self.forge.signed(self.plan)
+
+    def queue(self, pr, owner, readers):
+        from aos.core.registry import digest
+
         ruling = self.ok(
             self.root,
             "review.classify",
-            pr=7,
+            pr=pr,
             owner="o",
             evidence=self.evidence,
             level="standard",
@@ -481,7 +489,7 @@ class Publication(unittest.TestCase):
         plan = self.ok(
             owner,
             "review.plan",
-            pr=7,
+            pr=pr,
             head=HEAD,
             implementer="i",
             readers=["r1", "r2"],
@@ -492,8 +500,8 @@ class Publication(unittest.TestCase):
             package_base=BASE,
             cold_base=BASE,
         )
-        self.plan = plan["plan"]
-        scope = {"pr": 7, "head": HEAD, "plan": self.plan}
+        plan = plan["plan"]
+        scope = {"pr": pr, "head": HEAD, "plan": plan}
         for index, reader in enumerate(readers):
             self.ok(
                 reader,
@@ -505,14 +513,16 @@ class Publication(unittest.TestCase):
         signoff = {
             **scope,
             "login": "person",
-            "body": digest(self.forge.signed(self.plan)),
+            "body": digest(MergeForge().signed(plan)),
             "evidence": self.evidence,
         }
         self.ok(owner, "tag.prepare", **signoff)
-        self.ok(owner, "tag.confirm", **signoff, comment=7759777123)
+        self.ok(owner, "tag.confirm", **signoff, comment=7759777116 + pr)
         self.ok(owner, "landing.enqueue", **scope, evidence=self.evidence, issue=42)
 
-    def claim(self):
+        return plan
+
+    def claim(self, **options):
         scope = {"pr": 7, "head": HEAD, "plan": self.plan}
         self.ok(
             self.root,
@@ -521,6 +531,7 @@ class Publication(unittest.TestCase):
             evidence=self.evidence,
             merger="m",
             execution="e-m",
+            **options,
         )
         self.ok(
             self.root,
@@ -542,6 +553,65 @@ class Publication(unittest.TestCase):
         from aos.plugins.landing.publication import merge
 
         return merge(self.merger, self.forge, 7, HEAD, [42], self.plan, 1, publish)
+
+
+class BatchPublication(PublicationFixture):
+    prs = (7, 8)
+
+    def test_advance_checks_next_scope_and_reconciles_without_second_merger(self):
+        offer = self.ok(self.root, "landing.select", limit=2)
+        self.assertEqual([r["pr"] for r in offer["batch"]], [7, 8])
+        self.claim(limit=2, ticket=offer["ticket"])
+        self.assertEqual(self.run_merge(True).code, "merged_pending_reconciliation")
+        args = {
+            "pr": 7,
+            "head": HEAD,
+            "generation": 1,
+            "merge_sha": "9" * 40,
+            "next_pr": 8,
+            "next_head": HEAD,
+            "next_plan": self.plans[8],
+            "evidence": self.evidence,
+        }
+        hold = {"action": "merge", "pr": 8, "token": "incident"}
+        self.ok(self.operator, "control.hold", **hold)
+        self.assertEqual(
+            self.root.provider_call("landing.advance", args).code, "pr_held"
+        )
+        self.assertEqual(
+            self.ok(self.root, "landing.status", pr=7)["phase"], "uncertain"
+        )
+        self.ok(self.operator, "control.release", **hold)
+        self.assertEqual(self.ok(self.root, "landing.advance", **args)["generation"], 2)
+        self.assertEqual(
+            self.ok(self.merger, "landing.status", pr=8)["phase"], "claimed"
+        )
+        self.assertEqual(self.ok(self.root, "landing.status", pr=7)["phase"], "landed")
+        self.assertEqual(
+            self.root.provider_call("landing.advance", args).outcome, "unknown"
+        )
+        self.assertEqual(self.forge.put_count, 1)
+
+
+class Publication(PublicationFixture):
+    def test_worker_reminds_once_without_selecting_or_granting(self):
+        from time import time_ns
+        from unittest.mock import patch
+
+        ticket = self.ok(self.root, "landing.select")["ticket"]
+        self.assertEqual(
+            self.operator.call("landing.remind", {}).code, "provider_required"
+        )
+        self.assertFalse(self.ok(self.operator, "landing.remind")["reminded"])
+        with patch("aos.core.engine.time_ns", return_value=time_ns() + 61_000_000_000):
+            self.assertTrue(self.ok(self.operator, "landing.remind")["reminded"])
+            self.assertFalse(self.ok(self.operator, "landing.remind")["reminded"])
+            self.assertTrue(self.operator.state.pending("landing/offer"))
+            self.assertEqual(self.ok(self.root, "landing.ready")["phase"], "reselect")
+            self.assertNotEqual(self.ok(self.root, "landing.select")["ticket"], ticket)
+            self.assertEqual(
+                self.ok(self.root, "landing.status", pr=7)["phase"], "queued"
+            )
 
     def test_only_pinned_commit_with_complete_clean_evidence(self):
         from aos.core.api import Refused

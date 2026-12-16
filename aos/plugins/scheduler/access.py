@@ -76,7 +76,7 @@ def guard(ctx, owner, *, pr=None, issue=None, write=True, land=False, action="wr
             "root": work["root"],
         }:
             raise Refused("scheduler.reservation_changed")
-    fresh(ctx)
+    fresh(ctx, issues=work["issues"], prs=work["prs"])
     for linked in work["issues"]:
         if set(ctx.get(f"scheduler/linked/{linked}") or ()) - set(work["prs"]):
             raise Refused("scheduler.rebind_required")

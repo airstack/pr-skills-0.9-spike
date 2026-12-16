@@ -35,6 +35,34 @@ and a `## Diff` section. It verifies the header and hashes the bytes.
 The provider relies on the trusted package producer for diff completeness.
 It does not reconstruct the Git diff from the package.
 
+## Supervise the landing queue
+
+The owner queues a verified head and may repeat `--after PR` to require
+other PRs to merge first. Cycles are refused. Withdrawing a prerequisite
+does not satisfy it. An unchanged enqueue keeps its place. A new head,
+plan or dependency set goes to the tail.
+
+Any root can run `aos landing ready --limit 4` to inspect availability.
+The queue considers PRs in arrival order and skips work that is held,
+stale, missing owner signoff, waiting on a ruling or dependency, or
+blocked by the current scheduler snapshot. Refresh the scheduler when
+its evidence expires. Ready lists are hints. The claim reads fresh GitHub
+inputs and the publication checks still apply.
+
+Run `aos landing select --limit 4` to persist an offer and notify the
+selected root. Other roots see `other`. An offer names one root execution
+and expires in sixty seconds. The worker reminds the queued roots once
+on expiry. Any root can then select again, moving the silent root behind
+others. A live grant never rotates this way. Pass the offer's `--ticket`
+to claim. A direct claim with no outstanding offer must still take the
+first eligible PR.
+
+When main breaks, the director or operator runs
+`aos landing incident 42 --active --after-revision 0` with the repair
+issue and the revision from `landing ready`. Only a PR with that primary
+issue and a verified link remains eligible. Clear it with the same issue,
+`--clear` and the new revision. The merger checks again before publication.
+
 ## One landing
 
 | Actor | Command | Required evidence |
@@ -49,7 +77,7 @@ It does not reconstruct the Git diff from the package.
 
 Use `--issue` for every assigned issue on each GitHub read. Select the
 same primary issue at enqueue. Pass `--after-generation` to claim after
-the first grant. Read `landing.status` to inspect the grant. A grant
+the first grant. Read `landing status PR` to inspect the grant. A grant
 lasts sixty seconds. A merge needs over twenty seconds of remaining
 clearance, lease and observation freshness.
 
@@ -63,6 +91,35 @@ clear that effect before lease expiry. A mismatched head or ambiguous
 destination leaves the grant blocked for investigation. Expiry alone
 never frees the grant. The separate `landing begin` command is a
 simulation step and is unnecessary for publication.
+
+If the merger stops before any attempt, verify its retirement and run
+`landing release PR --head HEAD --generation N`. This leaves the PR queued
+and permits cleanup even if the branch moved. Use `landing withdraw` for
+the original queued head and plan before replacing or abandoning it.
+Once an attempt starts only verified reconciliation can release the grant.
+
+## One delegated merger for several PRs
+
+Pass `--limit N` to **claim** to bound the batch from 1 to 32 (default 1).
+Read `landing ready` for the claimed batch. It ends at the first eligible
+PR of another root. Only the first PR holds a grant.
+
+After a successful merge, the same supervisor may run the following
+before expiry, using the previous PR and the **next** PR's assigned issues.
+
+```sh
+aos landing advance 7 --head HEAD --generation 1 --repo org/repo \
+    --next-pr 8 --next-head SHA --next-plan PLAN --issue 42
+```
+
+This verifies the previous destination commit and checks the next head,
+review and queue order. One transaction confirms the previous effect and
+grants a new generation to the same running merger. The batch may shrink.
+Each PR requires its own thread clearance and publication checks. A hold,
+changed plan, expiry or failed verification leaves the previous grant
+in place. If a reply is lost, inspect `landing ready` and `landing status`
+before acting. On a blocked advance or at the end of the batch, stop the
+child and use the normal reconciliation procedure.
 
 ## Local checks before the grant
 

@@ -23,6 +23,8 @@ class Info(Wire):
     generation: Number | None
     age_ms: int | None
     fresh: bool
+    incomplete: bool
+    gap_count: int
 
 
 class Row(Wire):
@@ -67,13 +69,24 @@ class Summary(Info):
     decisions: int
 
 
-def info(ctx):
+def info(ctx, pr=None):
     source = ctx.get("scheduler/source") or {}
-    age = ctx.now_ms - source["started_ms"] if source else None
+    checkpoint = source.get("sweep") or {}
+    gaps = checkpoint.get("gaps", ())
+    incomplete = not source or not checkpoint.get("inventory", True) or bool(gaps)
+    stamp = source.get("polled_ms", source.get("started_ms"))
+    age = ctx.now_ms - stamp if stamp else None
+    covered = (
+        not incomplete
+        if pr is None
+        else pr not in gaps and (not checkpoint or pr in source.get("checked", ()))
+    )
     return {
         "generation": source.get("generation"),
         "age_ms": age,
-        "fresh": age is not None and 0 <= age < FRESH_MS,
+        "fresh": covered and age is not None and 0 <= age < FRESH_MS,
+        "incomplete": incomplete,
+        "gap_count": len(gaps),
     }
 
 
@@ -131,7 +144,7 @@ def row(ctx, pr):
 
 
 def status(ctx, p):
-    return {**info(ctx), "row": row(ctx, p.pr)}
+    return {**info(ctx, p.pr), "row": row(ctx, p.pr)}
 
 
 def sweep(ctx, p):

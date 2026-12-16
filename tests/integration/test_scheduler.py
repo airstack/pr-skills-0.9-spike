@@ -413,3 +413,250 @@ class Scheduler(unittest.TestCase):
                 self.lane.call("scheduler.dispatch", self.intent).code,
                 "scheduler.refresh_required",
             )
+
+    def managed(self):
+        self.ok_start("watch-a")
+        forge = Pages()
+        self.assertEqual(synchronize(self.operator, forge).exit_code, 0)
+        self.ok(self.lane, "scheduler.reserve", **self.reserve)
+        self.ok(self.lane, "scheduler.dispatch", **self.intent)
+        wake = self.owner.store.wait("seat/o")
+        self.owner.store.ack("seat/o", wake.id, self.owner.caller)
+        return forge
+
+    def ok_start(self, generation):
+        self.operator.service_generation = None
+        result = self.operator.provider_call("watch.start", {"generation": generation})
+        self.assertEqual(result.exit_code, 0, result)
+        self.operator.service_generation = generation
+
+    def test_missing_terminal_evidence_cannot_block_healthy_pr_or_close_the_gap(self):
+        forge = self.managed()
+        forge.pages = [[7]]
+        forge.missing = {8}
+        forge.review = "APPROVED"
+        self.operator.store.production = True
+        result = synchronize(self.operator, forge)
+        self.assertEqual(result.data["gaps"], [8])
+        self.assertTrue(result.data["incomplete"])
+        self.assertFalse(self.ok(self.operator, "project.pr", pr=8)["fresh"])
+        self.assertTrue(self.ok(self.operator, "project.pr", pr=7)["fresh"])
+        summary = self.ok(self.operator, "project.status")
+        self.assertFalse(summary["fresh"])
+        self.assertEqual(summary["gap_count"], 1)
+        self.assertEqual(self.owner.store.wait("seat/o").signal.reason, "pr.review")
+        self.assertEqual(
+            self.ok(self.operator, "scheduler.inspect", pr=7)["signals"]["decision"],
+            "APPROVED",
+        )
+        self.assertEqual(
+            self.operator.call("scheduler.inspect", {"pr": 8}).code,
+            "scheduler.refresh_required",
+        )
+        self.assertEqual(self.ok(self.operator, "scheduler.snapshot")["prs"], [7, 8])
+        forge.missing.clear()
+        self.assertFalse(synchronize(self.operator, forge).data["incomplete"])
+        self.assertEqual(
+            self.ok(self.operator, "scheduler.inspect", pr=8)["state"], "merged"
+        )
+
+    def test_targeted_sync_can_refresh_healthy_landing_but_not_a_gap(self):
+        from time import time_ns
+
+        from aos.core.api import Actor, Context
+        from aos.plugins.scheduler import guard
+
+        forge = self.managed()
+        self.operator.service_generation = None
+        forge.pages = [[7]]
+        forge.missing = {8}
+        forge.ci = "SUCCESS"
+        with self.assertRaises(OSError):
+            synchronize(self.operator, forge)
+        result = synchronize(self.operator, forge, [7], targeted=True)
+        self.assertEqual(result.data["gaps"], [8])
+        state = self.operator.state
+        before = state.describe()
+        with self.assertRaises(OSError):
+            synchronize(self.operator, forge, [8], targeted=True)
+        self.assertEqual(before, state.describe())
+        ctx = Context(
+            Actor("c", "exec-c", "coordinator"),
+            time_ns() // 1000000,
+            state.read,
+            production=True,
+        )
+        self.assertEqual(guard(ctx, "o", pr=7, land=True)["prs"], [7])
+
+    def test_healthy_ci_wait_survives_an_unrelated_gap_but_ends_on_its_own_gap(self):
+        forge = self.managed()
+        self.bind(self.owner, "implementer", "i")
+        reader = self.bind(self.owner, "reviewer", "r")
+        self.ok(
+            self.owner, "review.plan", pr=7, head=HEAD, implementer="i", reviewer="r"
+        )
+        self.ok(reader, "review.attest", pr=7, head=HEAD, verdict="approved")
+        forge.pages = [[7]]
+        forge.missing = {8}
+        forge.ci = "EXPECTED"
+        self.assertEqual(synchronize(self.operator, forge).data["gaps"], [8])
+        self.assertEqual(self.ok(self.operator, "supervision.health")["runnable"], 0)
+        forge.pages = [[8]]
+        forge.missing = {7}
+        self.assertEqual(synchronize(self.operator, forge).data["gaps"], [7])
+        self.assertEqual(self.ok(self.operator, "supervision.health")["runnable"], 1)
+
+    def test_partial_graphql_exit_keeps_good_siblings_and_isolates_unknown_links(self):
+        forge = self.managed()
+        forge.error = "reviews"
+        forge.ci = "SUCCESS"
+        self.operator.store.production = True
+        old = self.operator.state.read("scheduler/pr/8")
+        self.assertEqual(synchronize(self.operator, forge).data["gaps"], [8])
+        self.assertEqual(self.owner.store.wait("seat/o").signal.reason, "pr.ci")
+        self.assertEqual(old, self.operator.state.read("scheduler/pr/8"))
+        self.assertEqual(
+            self.ok(self.operator, "scheduler.inspect", pr=7)["signals"]["ci"],
+            "SUCCESS",
+        )
+        forge.error = "closingIssuesReferences"
+        self.assertTrue(synchronize(self.operator, forge).data["incomplete"])
+        self.assertEqual(
+            self.operator.call("scheduler.inspect", {"pr": 7}).code,
+            "scheduler.refresh_required",
+        )
+        forge.error = "none"
+        with self.assertRaises(OSError):
+            synchronize(self.operator, forge)
+        forge.error = None
+        self.assertFalse(synchronize(self.operator, forge).data["incomplete"])
+
+    def test_missing_pr_rotation_survives_watcher_change_and_bounds_reads(self):
+        forge = self.managed()
+        forge.pages = [list(range(7, 15))]
+        self.assertEqual(synchronize(self.operator, forge).data["open"], 8)
+        forge.pages = [[7]]
+        forge.missing = set(range(8, 15))
+        attempts = set()
+        for n in range(6):
+            self.ok_start("next-" + str(n))
+            forge.calls.clear()
+            result = synchronize(self.operator, forge)
+            self.assertEqual(result.data["gaps"], sorted(forge.missing))
+            self.assertLessEqual(len(forge.calls), 4)
+            attempts.update(forge.calls[1:])
+        self.assertEqual(attempts, forge.missing)
+
+    def test_cursor_restart_and_thread_checkpoint(self):
+        forge = self.managed()
+        forge.pages = [[7], [8], [9], [10]]
+        self.assertTrue(synchronize(self.operator, forge).data["incomplete"])
+        self.ok_start("new")
+        forge.calls.clear()
+        self.assertEqual(synchronize(self.operator, forge).data["open"], 4)
+        self.assertEqual(forge.calls[0], "page-3")
+        forge.pages = [[7, 8, 9, 10]]
+        forge.deep = 7
+        before = self.operator.state.read("scheduler/pr/7")
+        forge.calls.clear()
+        self.assertEqual(synchronize(self.operator, forge).data["gaps"], [7])
+        self.assertEqual(len(forge.calls), 4)
+        self.assertEqual(before, self.operator.state.read("scheduler/pr/7"))
+        self.ok_start("third")
+        forge.calls.clear()
+        self.assertFalse(synchronize(self.operator, forge).data["incomplete"])
+        self.assertEqual(forge.calls, ["page-0", "thread-4", "thread-5"])
+        self.assertEqual(self.owner.store.wait("seat/o").signal.reason, "pr.review")
+
+    def test_slow_followup_does_not_hold_state_or_keep_an_old_watcher_alive(self):
+        forge = self.managed()
+        forge.pages = [[7]]
+        forge.missing = {8}
+        forge.ci = "SUCCESS"
+        with connect(self.path) as new:
+
+            def replace():
+                self.ok(new, "scheduler.snapshot")
+                self.assertEqual(
+                    new.provider_call(
+                        "watch.start", {"generation": "replacement"}
+                    ).exit_code,
+                    0,
+                )
+
+            forge.slow = replace
+            self.assertEqual(synchronize(self.operator, forge).code, "stale_watcher")
+        self.assertIsNone(self.owner.store.wait("seat/o"))
+
+
+class Pages(Forge):
+    """Small pages let tests exercise real cursor and timeout paths in memory."""
+
+    error = deep = slow = None
+
+    def __init__(self):
+        self.pages = [[7, 8]]
+        self.missing = set()
+        self.calls = []
+
+    def api(self, path, query):
+        import json
+        import subprocess
+
+        fields = query["variables"]
+        response = super().api(path, query)
+        repo = response["data"]["repository"]
+        if "number" in fields:
+            number = fields["number"]
+            if "cursor" in fields:
+                index = int(fields["cursor"].split("-")[1])
+                self.calls.append(fields["cursor"])
+                repo["pullRequest"]["reviewThreads"] = self.threads_at(index)
+            else:
+                self.calls.append(number)
+                if number in self.missing:
+                    if self.slow:
+                        self.slow()
+                    raise TimeoutError
+            return response
+        i = int((fields.get("cursor") or "page-0").split("-")[1])
+        self.calls.append(f"page-{i}")
+        page = repo["pullRequests"]
+        row = page["nodes"][0]
+        page.update(
+            totalCount=sum(map(len, self.pages)),
+            nodes=[],
+            pageInfo={
+                "hasNextPage": i + 1 < len(self.pages),
+                "endCursor": f"page-{i + 1}",
+            },
+        )
+        for number in self.pages[i]:
+            current = {
+                **row,
+                "number": number,
+                "body": "Closes #" + str(number + 100),
+                "closingIssuesReferences": {"totalCount": 0, "nodes": []},
+            }
+            if number == self.deep:
+                current["reviewThreads"] = self.threads_at(0)
+            page["nodes"].append(current)
+        if self.error:
+            path = ["repository", "pullRequests", "nodes", 1, self.error]
+            response["errors"] = [
+                {"path": path if self.error != "none" else ["repository"]}
+            ]
+            raise OSError(
+                "CLI reported partial data"
+            ) from subprocess.CalledProcessError(
+                1, "gh", output=json.dumps(response).encode()
+            )
+        return response
+
+    @staticmethod
+    def threads_at(i):
+        return {
+            "totalCount": 6,
+            "nodes": [{"id": "id" + str(i), "isResolved": i < 5}],
+            "pageInfo": {"hasNextPage": i < 5, "endCursor": f"thread-{i + 1}"},
+        }

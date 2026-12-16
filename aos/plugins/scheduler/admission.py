@@ -15,6 +15,8 @@ def expand_links(ctx, issues, prs):
         if row["state"] != "open":
             raise Refused("scheduler.not_open")
         links.update(row["issues"])
+    if links:
+        fresh(ctx, issues=links)
     if len(links) > 64:
         raise Refused("scheduler.scope_too_large")
     return sorted(links)

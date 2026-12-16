@@ -42,7 +42,14 @@ def report(health, status, *, managed, enabled):
             sources = status.get("sources") or {}
             failed = sorted(
                 k
-                for k in ("board", "decisions", "pulls", "supervision")
+                for k in (
+                    "board",
+                    "decisions",
+                    "pulls",
+                    "supervision",
+                    "landing",
+                    "retention",
+                )
                 if (sources.get(k) or {}).get("state") not in ("ok", "starting")
             )
             if failed:

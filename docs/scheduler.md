@@ -42,35 +42,56 @@ requires a new assignment.
 
 ## Refresh from GitHub
 
-Run `aos scheduler sync --repo OWNER/REPOSITORY`. Add `--pr NUMBER`
-to check a particular missing PR. A managed workspace requires its
-enrolled repository. The [adapter](../aos/plugins/scheduler/github.py)
-fetches GitHub evidence outside the writer lock and submits a single
-provider operation. It verifies every previously open PR missing from
-the new list as closed or merged. Partial pages, changed counts,
-unresolved closure and concurrent snapshots preserve the existing state.
-The adapter unions local closing links with issue references in the PR
-body. It discards the text before calling the planner.
+A managed workspace requires its enrolled repository. The
+[adapter](../aos/plugins/scheduler/github.py) reads GitHub outside the
+writer lock. It combines closing links and issue references in the PR body
+and discards the text before submitting evidence. The planner checks the
+snapshot generation and watcher generation again at commit.
 
-Managed assignments require a snapshot younger than 120 seconds.
-`scheduler.refresh_required` means refresh the repository before retrying.
-The watcher can reuse the same adapter. An identical snapshot within
-30 seconds does no write. Later unchanged snapshots refresh only the
-source record. The first read establishes the baseline. Changes to the
-head, state, links, CI, mergeability, review decision, discussion or
-unresolved threads wake the assigned owner and its supervisor. Use
-`scheduler.inspect` to check the subject. An observation never grants
-review approval or merge authority.
+| Command | Coverage |
+| --- | --- |
+| `aos scheduler sync --repo OWNER/REPOSITORY` | Require a complete snapshot and terminal proof for every previously open PR that disappeared. A failed read leaves state unchanged. |
+| `aos scheduler sync --repo OWNER/REPOSITORY --pr 7` | Prioritize PR 7 in a bounded sweep. Require the named PR and complete link inventory. Other PRs may have gaps. Repeat the flag for multiple PRs. |
+| `aos scheduler snapshot` | Check `gaps`, `incomplete` and the observed open PRs. An unverified disappearance retains the last open record. |
+| `aos scheduler inspect 7` | Read one verified observation in the caller's scope. |
 
-The [signal reader](../aos/plugins/scheduler/signals.py) carries the last
-known mergeability through a temporary unknown at the same head. It
-records a digest of comment and review totals, the ten newest IDs and
-update timestamps per channel, review states and unresolved thread IDs.
-Edits outside those tails can be invisible. It checks at most ten pages
-of 100 threads per PR, 100 labels, 64 local issues per PR and 100 pages
-of 50 open PRs. The operation envelope also limits the normalized
-snapshot to 64 KiB. Oversized or incomplete reads fail before publishing.
-Large repositories need a staging protocol before raising those limits.
+The [watcher](../aos/plugins/scheduler/poll.py) shares one sweep per
+minute across lanes. Each pass uses at most four GraphQL requests, one at
+a time. Up to three fetch open PR pages of 50 rows. The rest rotate across
+missing PRs and review thread pages. The list cursor, rotation and one
+bounded review checkpoint survive a restart. Resumption checks the head
+and first page. A partial thread scan never replaces complete evidence.
+
+A per-PR failure marks the source degraded and keeps that PR's last good
+evidence. Healthy PRs continue at the ordinary cadence. A failed whole
+source uses the watcher's retry backoff. A GitHub field error can be
+isolated only when its path identifies the affected row. Never infer
+closure from absence. Only a checked closed or merged response releases
+an open PR from the list.
+
+Managed assignments need an inventory younger than 120 seconds. If all
+open PR links are known, a missing review or delayed closure blocks only
+the affected PR and overlapping scope. Unknown links or a scan spanning
+multiple passes block collision-sensitive writes. On
+`scheduler.refresh_required`, refresh before retrying. Use the complete
+sync for inventories beyond the bounded sweep. A fresh CI wait uses the
+evidence for its own PR, even when another PR is unavailable.
+
+The first observation establishes a baseline. A change to the head,
+state, links, CI, signoff label, mergeability, review decision, discussion
+or unresolved threads wakes the assigned owner and supervisor and any
+active merger holding that PR. An observation grants no authority.
+An identical snapshot within 30 seconds needs no write. Later identical
+snapshots refresh only the source record.
+
+The [signal reader](../aos/plugins/scheduler/signals.py) preserves known
+mergeability through a temporary unknown at the same head. It digests
+comment and review totals, the ten newest IDs and update timestamps per
+channel, review states and unresolved thread IDs. Edits outside those
+tails can be invisible. The limits are 1,000 threads per PR, 100 labels,
+64 local issues per PR and 100 pages of 50 PRs for complete sync.
+The normalized request must also fit 64 KiB. A larger repository needs
+staging before raising these limits.
 
 ## Ask a ruler
 

@@ -9,11 +9,24 @@ from .signals import wake
 FRESH_MS = 120_000
 
 
-def fresh(ctx):
+def recent(source, pr, now_ms):
+    """A CI wait needs a verified row even when inventory coverage is incomplete."""
+    if "checked" in source:
+        return pr in source["checked"] and 0 <= now_ms - source["polled_ms"] < FRESH_MS
+    return 0 <= now_ms - source.get("started_ms", 0) < FRESH_MS
+
+
+def fresh(ctx, *, issues=(), prs=()):
     if ctx.production:
         source = ctx.get("scheduler/source") or {}
         since = source.get("started_ms", 0)
-        if not 0 <= ctx.now_ms - since < FRESH_MS:
+        checkpoint = source.get("sweep") or {}
+        if (
+            not checkpoint.get("inventory", True)
+            or not 0 <= ctx.now_ms - since < FRESH_MS
+            or set(issues).intersection(checkpoint.get("issues", ()))
+            or set(prs).intersection(checkpoint.get("gaps", ()))
+        ):
             raise Refused("scheduler.refresh_required")
         until = since + FRESH_MS
         ctx.valid_until_ms = min(ctx.valid_until_ms or until, until)
@@ -54,7 +67,7 @@ def observe(ctx, p):
 
 
 def observation(ctx, pr):
-    fresh(ctx)
+    fresh(ctx, prs=[pr])
     row = ctx.get(f"scheduler/pr/{pr}")
     if not row:
         raise Refused("scheduler.missing_observation")
@@ -82,6 +95,7 @@ def scope(ctx, issues, prs):
         if row["state"] != "open":
             raise Refused("scheduler.not_open")
         linked.update(row["issues"])
+    fresh(ctx, issues=linked)
     if len(linked) > 64 or len(included) > 64:
         raise Refused("scheduler.scope_too_large")
     for issue in linked:
@@ -110,14 +124,21 @@ def live_prs(ctx, work):
 
 def snapshot(ctx, p):
     source = ctx.get("scheduler/source") or {}
-    return {"generation": source.get("generation", 0), "prs": source.get("prs", [])}
+    sweep = source.get("sweep") or {}
+    return {
+        "generation": source.get("generation", 0),
+        "prs": source.get("prs", []),
+        "gaps": sweep.get("gaps", []),
+        "incomplete": not sweep.get("inventory", True) or bool(sweep.get("gaps")),
+        "sweep": sweep if ctx.provider and sweep else None,
+    }
 
 
 def synchronize(ctx, p):
     """Compare generations after the forge read and replace indexes atomically."""
     prior = ctx.get("scheduler/source") or {}
     if not 0 <= ctx.now_ms - p.started_ms < FRESH_MS or p.started_ms < prior.get(
-        "started_ms", 0
+        "polled_ms", prior.get("started_ms", 0)
     ):
         raise Refused("scheduler.retry_snapshot")
     ctx.valid_until_ms = p.started_ms + FRESH_MS
@@ -126,7 +147,15 @@ def synchronize(ctx, p):
     if prior.get("generation", 0) + 1 != p.generation:
         raise Refused("scheduler.retry_snapshot")
     received = {r.pr for r in p.rows}
-    if len(received) != len(p.rows) or set(prior.get("prs", [])) - received:
+    sweep = msgspec.to_builtins(p.sweep) if p.sweep else None
+    gaps = set(sweep["gaps"]) if sweep else set()
+    prior_open = set(prior.get("prs", []))
+    missing = prior_open - received - gaps
+    if (
+        len(received) != len(p.rows)
+        or received & gaps
+        or (missing and (not sweep or sweep["inventory"]))
+    ):
         raise Refused("scheduler.incomplete_snapshot")
     changed = 0
     for row in p.rows:
@@ -152,20 +181,45 @@ def synchronize(ctx, p):
             ctx.get(f"freeze-issue/{n}")
             for n in set(row.issues) | set((old or {}).get("issues", []))
         ):
-            raise Refused("handoff.frozen_subject")
+            if not sweep:
+                raise Refused("handoff.frozen_subject")
+            gaps.add(row.pr)
+            sweep["issues"] = sorted(set(sweep["issues"]).union(row.issues))
+            continue
         observe(ctx, row)
         wake(ctx, row.pr, old, current)
         changed += 1
-    opened = sorted(r.pr for r in p.rows if r.state == "open")
-    if prior and not changed and p.started_ms - prior["started_ms"] < 30_000:
-        return {"generation": prior["generation"], "open": len(opened), "changed": 0}
-    ctx.put(
-        "scheduler/source",
-        {
-            "generation": p.generation,
-            "source": p.source,
-            "prs": opened,
-            "started_ms": p.started_ms,
-        },
-    )
-    return {"generation": p.generation, "open": len(opened), "changed": changed}
+    verified = received - gaps
+    opened = (prior_open - verified) | {
+        row.pr for row in p.rows if row.state == "open" and row.pr in verified
+    }
+    source = {
+        "generation": p.generation,
+        "source": p.source,
+        "prs": sorted(opened),
+        "started_ms": p.started_ms,
+    }
+    if sweep and (gaps or not sweep["inventory"]):
+        sweep["gaps"] = sorted(gaps)
+        # Only a complete open-list with verified links can refresh collision checks.
+        if not sweep["inventory"]:
+            source["started_ms"] = 0
+        source.update(sweep=sweep, polled_ms=p.started_ms, checked=sorted(verified))
+    result = {
+        "generation": p.generation,
+        "open": len(opened),
+        "changed": changed,
+        "gaps": sorted(gaps),
+        "incomplete": "sweep" in source,
+    }
+    age = p.started_ms - prior.get("polled_ms", prior.get("started_ms", 0))
+    if (
+        prior
+        and not changed
+        and age < 30_000
+        and prior.get("sweep") == source.get("sweep")
+        and prior.get("checked") == source.get("checked")
+    ):
+        return {**result, "generation": prior["generation"]}
+    ctx.put("scheduler/source", source)
+    return result

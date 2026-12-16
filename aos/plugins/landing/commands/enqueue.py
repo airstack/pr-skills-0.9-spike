@@ -12,6 +12,12 @@ from aos.plugins.rounds.commands._shared import NUMBER, observed, submit
     required=True,
     help="Issue associated with this landing.",
 )
+@click.option(
+    "--after",
+    type=NUMBER,
+    multiple=True,
+    help="Require this PR to merge first. Repeat for dependencies.",
+)
 @click.pass_obj
 def enqueue(workspace, primary_issue, issues, **options):
     """Verify fresh evidence and enqueue one approved PR for its supervisor.

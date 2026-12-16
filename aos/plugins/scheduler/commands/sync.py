@@ -16,10 +16,10 @@ from ..github import synchronize
 )
 @click.pass_obj
 def sync(workspace, repo, pr):
-    """Read GitHub links and commit one complete scheduler snapshot.
+    """Read GitHub links and commit verified scheduler evidence.
 
-    A missing open PR requires a closed or merged result. A partial read
-    leaves the previous observations intact. This never posts to GitHub.
+    With --pr, prioritize named PRs and isolate unrelated gaps. Without
+    --pr, require a complete snapshot. This never posts to GitHub.
 
     Example
       aos scheduler sync --repo example/project --pr 42
@@ -29,4 +29,4 @@ def sync(workspace, repo, pr):
         if workspace.repository and workspace.repository.lower() != forge.repo:
             raise click.UsageError("repository does not match workspace")
         workspace.verify_repository(repo)
-        deliver(synchronize(authority, forge, pr))
+        deliver(synchronize(authority, forge, pr, targeted=bool(pr)))

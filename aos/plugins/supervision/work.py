@@ -1,7 +1,7 @@
 """Derive current work from live assignments, bounded child indexes and dependencies."""
 
 from aos.core.delivery import held_subject, paused
-from aos.plugins.scheduler.evidence import FRESH_MS
+from aos.plugins.scheduler.evidence import recent
 
 from .facts import FACT
 from .timers import target
@@ -55,7 +55,7 @@ def decisions(ctx, seats, work, blocked):
             work.add(item.get("requester"))
 
 
-def assignment(ctx, seats, task, work, blocked, ci_fresh):
+def assignment(ctx, seats, task, work, blocked, source):
     owner = task["owner"]
     if task.get("phase") == "released":
         return
@@ -94,19 +94,20 @@ def assignment(ctx, seats, task, work, blocked, ci_fresh):
                 else:
                     work.add(owner)
             continue
+        ci_fresh = recent(source, pr, ctx.now_ms)
         ci = (observed.get("signals") or {}).get("ci")
         if landing.get("phase") == "queued" and landing.get("head") == observed.get(
             "head"
         ):
             if (ctx.get("landing/lease") or {}).get("pr"):
                 continue
-            if not (ci_fresh and ci == "PENDING") and not (
+            if not (ci_fresh and ci in ("PENDING", "EXPECTED")) and not (
                 ctx.get(f"control/pr/{pr}/merge") or {}
             ).get("active"):
                 work.add(landing.get("root"))
             continue
         if same and review.get("status") in ("approved", "nonblocking"):
-            if not (ci_fresh and ci == "PENDING"):
+            if not (ci_fresh and ci in ("PENDING", "EXPECTED")):
                 work.add(owner)
             continue
         if not same:
@@ -123,7 +124,6 @@ def runnable(ctx, seats):
     work, blocked = set(), set()
     decisions(ctx, seats, work, blocked)
     source = ctx.get("scheduler/source") or {}
-    ci_fresh = 0 <= ctx.now_ms - source.get("started_ms", 0) < FRESH_MS
     for sid, seat in seats.items():
         if ctx.get(FACT + "orders/seat/" + sid) or (
             seat["role"] == "coordinator"
@@ -136,7 +136,7 @@ def runnable(ctx, seats):
         if seat["role"] == "owner":
             task = ctx.get("assignment/" + sid)
             if task and task.get("owner") == sid:
-                assignment(ctx, seats, task, work, blocked, ci_fresh)
+                assignment(ctx, seats, task, work, blocked, source)
     lease = ctx.get("landing/lease") or {}
     if lease.get("pr") and not held_subject(ctx, f"pr/{lease['pr']}"):
         holder = lease.get("merger")

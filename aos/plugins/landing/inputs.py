@@ -1,10 +1,28 @@
 """Offline requests. The observer supplies destination evidence at reconciliation."""
 
-from typing import Literal
+from typing import Annotated, Literal
+
+import msgspec
 
 from aos.core.api import Name, Rev, Wire
 from aos.core.types import Head, Number
 from aos.plugins.rounds.contracts import Evidence
+
+Limit = Annotated[int, msgspec.Meta(ge=1, le=32)]
+
+
+class Empty(Wire):
+    pass
+
+
+class Select(Wire):
+    limit: Limit = 1
+
+
+class Incident(Wire):
+    issue: Number
+    after_revision: Rev
+    active: bool
 
 
 class Enqueue(Wire):
@@ -13,6 +31,7 @@ class Enqueue(Wire):
     issue: Number
     plan: Name | None = None
     evidence: Evidence | None = None
+    after: Annotated[tuple[Number, ...], msgspec.Meta(max_length=32)] = ()
 
 
 class Claim(Wire):
@@ -23,6 +42,25 @@ class Claim(Wire):
     after_generation: Rev = 0
     plan: Name | None = None
     evidence: Evidence | None = None
+    ticket: Number | None = None
+    limit: Limit = 1
+
+
+class Release(Wire):
+    pr: Number
+    head: Head
+    generation: Number
+
+
+class Advance(Wire):
+    pr: Number
+    head: Head
+    generation: Number
+    merge_sha: Head
+    next_pr: Number
+    next_head: Head
+    next_plan: Name
+    evidence: Evidence
 
 
 class Begin(Wire):

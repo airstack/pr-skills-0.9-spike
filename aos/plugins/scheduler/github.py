@@ -1,6 +1,8 @@
 """Read complete GitHub PR metadata outside the writer. Keep no title or body."""
 
+import json
 import re
+import subprocess
 from functools import partial
 from time import time_ns
 
@@ -46,24 +48,60 @@ query($owner:String!, $name:String!, $number:Int!) {{
 """
 
 
-def query(forge, query, **params):
+def query(forge, query, *, failed=None, **params):
     owner, name = forge.repo.split("/")
-    result = forge.api(
-        "graphql",
-        {"query": query, "variables": {"owner": owner, "name": name, **params}},
-    )
-    if result.get("errors"):
-        raise OSError("partial PR response")
+    try:
+        result = forge.api(
+            "graphql",
+            {"query": query, "variables": {"owner": owner, "name": name, **params}},
+        )
+    except OSError as exc:
+        # gh exits 1 on GraphQL field errors even with sibling data.
+        err = exc.__cause__
+        if (
+            failed is None
+            or not isinstance(err, subprocess.CalledProcessError)
+            or not err.stdout
+        ):
+            raise
+        result = json.loads(err.stdout)
+        if not result.get("errors"):
+            raise
+    for error in result.get("errors") or ():
+        path = error.get("path") or []
+        if (
+            failed is None
+            or len(path) < 4
+            or path[:3] != ["repository", "pullRequests", "nodes"]
+            or type(path[3]) is not int
+            or not 0
+            <= path[3]
+            < len(result["data"]["repository"]["pullRequests"]["nodes"])
+        ):
+            raise OSError("partial PR response")
+        # A failed signal field does not invalidate the separately verified
+        # metadata. Any other path makes the link inventory incomplete.
+        signal = len(path) > 4 and path[4] in (
+            "commits",
+            "reviews",
+            "reviewDecision",
+            "comments",
+            "labels",
+            "mergeable",
+            "reviewThreads",
+        )
+        failed[path[3]] = signal and failed.get(path[3], True)
     repo = result["data"]["repository"]
     if repo["nameWithOwner"].lower() != forge.repo:
         raise Refused("scheduler.wrong_repository")
     return repo
 
 
-def extract(forge, node, generation):
+def metadata(forge, node, generation):
     links = node["closingIssuesReferences"]
     if (
-        type(links["totalCount"]) is not int
+        not isinstance(links["nodes"], list)
+        or type(links["totalCount"]) is not int
         or len(links["nodes"]) != links["totalCount"]
     ):
         raise OSError("incomplete closing issues")
@@ -85,11 +123,16 @@ def extract(forge, node, generation):
             "head": node["headRefOid"],
             "issues": sorted(issues),
             "generation": generation,
-            "signals": msgspec.to_builtins(
-                signals.extract(node, partial(query, forge))
-            ),
         },
         Observe,
+    )
+
+
+def extract(forge, node, generation, *, fetch=None, progress=None):
+    row = metadata(forge, node, generation)
+    status = signals.extract(node, fetch or partial(query, forge), progress=progress)
+    return msgspec.structs.replace(
+        row, signals=msgspec.convert(msgspec.to_builtins(status), type(status))
     )
 
 
@@ -138,12 +181,16 @@ def read(forge, verify, generation):
     return list(rows.values())
 
 
-def synchronize(authority, forge, verify=()):
+def synchronize(authority, forge, verify=(), *, targeted=False):
     started_ms = time_ns() // 1_000_000
-    prior = authority.call("scheduler.snapshot", {})
+    prior = authority.provider_call("scheduler.snapshot", {})
     if prior.exit_code:
         return prior
     generation = prior.data["generation"] + 1
+    if targeted or getattr(authority, "service_generation", None):
+        from .poll import poll
+
+        return poll(authority, forge, prior.data, started_ms, targets=verify)
     try:
         rows = read(forge, set(verify) | set(prior.data["prs"]), generation)
     except (AttributeError, TypeError, KeyError, ValueError, OverflowError) as exc:

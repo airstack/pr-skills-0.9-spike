@@ -57,6 +57,7 @@ def sources(root, generation):
                 5,
                 fenced(lambda a: a.provider_call("supervision.tick", {})),
             ),
+            "landing": (5, fenced(lambda a: a.provider_call("landing.remind", {}))),
             "decisions": (5, fenced(lambda a: a.provider_call("decision.expire", {}))),
             "retention": (60, fenced(maintenance.callback())),
             "pulls": (60, fenced(refresh)),

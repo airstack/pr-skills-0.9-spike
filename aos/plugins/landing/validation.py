@@ -9,6 +9,7 @@ from aos.core.registry import digest
 from aos.plugins.rounds.github import observe
 
 from . import gates, preflight, rules
+from .eligibility import eligible
 
 
 def check_signoff(ctx, p):
@@ -42,7 +43,7 @@ def _check(ctx, p):
         raise Refused("landing.queue_mismatch")
     if (ctx.get(rules.LEASE) or {}).get("pr") == p.pr:
         raise Refused("landing.grant_active")
-    rules._eligible(ctx, p, row["owner"], row["issue"])
+    eligible(ctx, p, row["owner"], row["issue"])
     check_signoff(ctx, p)
 
 

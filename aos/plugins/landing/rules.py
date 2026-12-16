@@ -2,52 +2,14 @@
 
 from aos.core.api import Context, Refused
 from aos.core.identity import check_frozen
-from aos.plugins import controls
-from aos.plugins.rounds.rules import CLEAN, ROOTS, require_provider, verify_current
-from aos.plugins.scheduler import guard
+from aos.plugins.rounds.rules import require_provider
 
-from .inputs import Begin, Claim, Enqueue, Reconcile
+from . import selection
+from .eligibility import active_seat, check_queue, eligible
+from .inputs import Begin, Claim, Enqueue, Reconcile, Select
 
 LEASE = "landing/lease"
 DURATION_MS = 60_000
-
-
-def _seat(ctx: Context, seat: str, *roles: str) -> dict:
-    row = ctx.get(f"seat/{seat}")
-    if not row or not row.get("active") or row.get("role") not in roles:
-        raise Refused("landing.inactive_seat")
-    check_frozen(ctx, seat)
-    return row
-
-
-def _eligible(ctx: Context, request, owner: str, issue: int) -> str:
-    require_provider(ctx)
-    pr = request.pr
-    for scope in ("fleet", f"pr/{pr}"):
-        if (ctx.get(f"control/{scope}") or {}).get("active"):
-            raise Refused("landing.held")
-    assignment = guard(ctx, owner, pr=pr, issue=issue, land=True)
-    owner_seat = _seat(ctx, owner, "owner")
-    controls.guard(ctx, pr=pr, issue=issue, lane=owner_seat.get("lane"), action="merge")
-    review = ctx.get(f"review/{pr}") or {}
-    if (
-        review.get("status") not in CLEAN
-        or review.get("head") != request.head
-        or review.get("owner") != owner
-        or request.plan != review.get("id")
-        and (request.plan is not None or review.get("classification"))
-    ):
-        raise Refused("landing.review_required")
-    if ctx.production or review.get("id"):
-        verify_current(ctx, pr, request.head, request.plan, request.evidence, owner)
-    root = owner_seat["parent"]
-    parent = _seat(ctx, root, *ROOTS, "coordinator")
-    if parent["role"] == "coordinator":
-        root = parent["parent"]
-        _seat(ctx, root, *ROOTS)
-    if assignment and assignment["root"] != root:
-        raise Refused("landing.wrong_root")
-    return root
 
 
 def enqueue(ctx: Context, request: Enqueue) -> dict:
@@ -58,22 +20,24 @@ def enqueue(ctx: Context, request: Enqueue) -> dict:
         raise Refused("landing.already_landed")
     if (ctx.get(LEASE) or {}).get("pr") == pr:
         raise Refused("landing.busy")
-    root = _eligible(ctx, request, owner, request.issue)
+    root = eligible(ctx, request, owner, request.issue)
     if row and (
         row["owner"] != owner or row["root"] != root or row["issue"] != request.issue
     ):
         raise Refused("landing.queue_mismatch")
-    ctx.put(
-        key,
-        {
-            "phase": "queued",
-            "plan": (ctx.get(f"review/{pr}") or {}).get("id"),
-            "head": head,
-            "issue": request.issue,
-            "owner": owner,
-            "root": root,
-        },
-    )
+    value = {
+        "phase": "queued",
+        "head": head,
+        "issue": request.issue,
+        "plan": (ctx.get(f"review/{pr}") or {}).get("id"),
+        "owner": owner,
+        "root": root,
+        "after": sorted(request.after),
+    }
+    if row == value:
+        return {"pr": pr, "root": root}
+    selection.add(ctx, pr, request.after)
+    ctx.put(key, value)
     ctx.notify(f"seat/{root}", "landing.queued", f"pr/{pr}")
     return {"pr": pr, "root": root}
 
@@ -84,10 +48,16 @@ def _grant_parties(
     row = ctx.get(f"landing/pr/{request.pr}") or {}
     if row.get("phase") != "queued" or row.get("head") != request.head:
         raise Refused("landing.not_queued")
-    root = _eligible(ctx, request, row["owner"], row["issue"])
+    root = eligible(ctx, request, row["owner"], row["issue"])
     if row["plan"] != (ctx.get(f"review/{request.pr}") or {}).get("id"):
         raise Refused("landing.queue_stale")
-    child = _seat(ctx, merger, "merger")
+    check_queue(ctx, request.pr, row)
+    child = active_seat(ctx, merger, "merger")
+    if any(
+        (ctx.get(f"control/seat/{merger}{suffix}") or {}).get("active")
+        for suffix in ("", "/merge")
+    ):
+        raise Refused("seat_held")
     if (
         root != row["root"]
         or child["parent"] != root
@@ -109,6 +79,18 @@ def claim(ctx: Context, request: Claim) -> dict:
     root = _grant_parties(ctx, request, request.merger, request.execution)
     if root != ctx.actor.seat:
         raise Refused("landing.wrong_root")
+    selected = selection.ready(ctx, Select(request.limit))
+    if (
+        selected["phase"] not in ("ready", "offered")
+        or selected["batch"][0]["pr"] != request.pr
+    ):
+        raise Refused("landing.not_next")
+    if selected["ticket"] != request.ticket:
+        raise Refused("landing.stale_offer")
+    if request.ticket:
+        until = ctx.now_ms + selected["remaining_ms"]
+        ctx.valid_until_ms = min(ctx.valid_until_ms or until, until)
+        ctx.delete(selection.OFFER)
     generation = request.after_generation + 1
     expires = ctx.now_ms + DURATION_MS
     ctx.valid_until_ms = min(ctx.valid_until_ms or expires, expires)
@@ -116,6 +98,8 @@ def claim(ctx: Context, request: Claim) -> dict:
         LEASE,
         {
             "phase": "claimed",
+            "batch": selected["batch"],
+            "root_execution": ctx.actor.execution,
             "generation": generation,
             "root": root,
             "pr": request.pr,
@@ -157,17 +141,17 @@ def begin(ctx: Context, request: Begin) -> dict:
         ctx.valid_until_ms or lease["expires_ms"], lease["expires_ms"]
     )
     root = _grant_parties(ctx, request, ctx.actor.seat, ctx.actor.execution)
-    if root != lease["root"]:
+    if (
+        root != lease["root"]
+        or ctx.get("seat/" + root)["execution"] != lease["root_execution"]
+    ):
         raise Refused("landing.wrong_root")
     ctx.put(LEASE, {**lease, "phase": "uncertain"})
     ctx.notify(f"seat/{root}", "landing.reconcile", f"pr/{request.pr}")
     return {"pr": request.pr, "generation": request.generation, "phase": "uncertain"}
 
 
-def reconcile(ctx: Context, request: Reconcile) -> dict:
-    """Accept an observed destination result even if a hold arrived after begin."""
-    require_provider(ctx)
-    lease = _current(ctx, request)
+def _shutdown(ctx, lease):
     if ctx.actor.role != "operator" and ctx.actor.seat != lease["root"]:
         raise Refused("landing.wrong_root")
     merger = ctx.get(f"seat/{lease['merger']}") or {}
@@ -184,6 +168,30 @@ def reconcile(ctx: Context, request: Reconcile) -> dict:
             or stopped.get("seat") != lease["merger"]
         ):
             raise Refused("landing.shutdown_required")
+
+
+def release(ctx, request):
+    """A stopped merger that never started an effect cannot have changed the PR."""
+    lease = _current(ctx, request)
+    _shutdown(ctx, lease)
+    if lease["phase"] != "claimed" or lease.get("effect"):
+        raise Refused("landing.reconcile_required")
+    ctx.put(LEASE, {"phase": "idle", "generation": request.generation})
+    selection.notify_roots(ctx, "landing.available", LEASE)
+    return {"pr": request.pr, "phase": "released", "generation": request.generation}
+
+
+def reconcile(ctx, request):
+    """Accept an observed destination result even if a hold arrived after begin."""
+    require_provider(ctx)
+    lease = _current(ctx, request)
+    _shutdown(ctx, lease)
+    result = _finish(ctx, request, lease)
+    selection.notify_roots(ctx, "landing.available", LEASE)
+    return result
+
+
+def _finish(ctx, request, lease):
     merged = request.outcome == "merged"
     if request.outcome == "unknown" or merged != (request.merge_sha is not None):
         raise Refused("landing.evidence_required")
@@ -221,6 +229,7 @@ def reconcile(ctx: Context, request: Reconcile) -> dict:
         )
     else:
         ctx.delete(key)
+    selection.remove(ctx, request.pr)
     ctx.put(LEASE, {"phase": "idle", "generation": request.generation})
     ctx.notify(
         f"seat/{row['owner']}",
@@ -278,5 +287,55 @@ def withdraw(ctx, request):
     if (ctx.get(LEASE) or {}).get("pr") == request.pr:
         raise Refused("landing.busy")
     ctx.delete(key)
+    selection.remove(ctx, request.pr)
+    if not (ctx.get(LEASE) or {}).get("pr"):
+        selection.notify_roots(ctx, "landing.available", LEASE)
     ctx.notify("seat/" + row["owner"], "landing.withdrawn", f"pr/{request.pr}")
     return {"pr": request.pr, "phase": "withdrawn"}
+
+
+def advance(ctx, request):
+    """A confirmed merge can yield the next grant to the same running child."""
+    require_provider(ctx)
+    lease = _current(ctx, request)
+    if (
+        lease["root"] != ctx.actor.seat
+        or lease["root_execution"] != ctx.actor.execution
+    ):
+        raise Refused("landing.wrong_root")
+    if lease["phase"] != "uncertain" or not lease.get("effect"):
+        raise Refused("landing.confirmation_required")
+    if not lease["granted_ms"] <= ctx.now_ms < lease["expires_ms"]:
+        raise Refused("landing.expired")
+    ctx.valid_until_ms = min(
+        ctx.valid_until_ms or lease["expires_ms"], lease["expires_ms"]
+    )
+    tail = lease["batch"][1:]
+    if not tail or (request.next_pr, request.next_head, request.next_plan) != (
+        tail[0]["pr"],
+        tail[0]["head"],
+        tail[0]["plan"],
+    ):
+        raise Refused("landing.outside_batch")
+    previous = Reconcile(
+        request.pr, request.head, request.generation, "merged", request.merge_sha
+    )
+    _finish(ctx, previous, lease)
+    result = claim(
+        ctx,
+        Claim(
+            request.next_pr,
+            request.next_head,
+            lease["merger"],
+            lease["execution"],
+            request.generation,
+            request.next_plan,
+            request.evidence,
+            limit=len(tail),
+        ),
+    )
+    # Advancement may shrink, but never extend or reorder, the original batch.
+    updated = ctx.get(LEASE)
+    if updated["batch"] != tail[: len(updated["batch"])]:
+        raise Refused("landing.batch_changed")
+    return result

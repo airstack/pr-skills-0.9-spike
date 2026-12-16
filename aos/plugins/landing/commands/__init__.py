@@ -1,11 +1,16 @@
 import click
 
+from .advance import advance
 from .begin import begin
 from .claim import claim
 from .enqueue import enqueue
 from .gates import gates
+from .incident import incident
 from .merge import merge
+from .ready import ready
 from .reconcile import reconcile
+from .release import release
+from .select import select
 from .status import status
 from .withdraw import withdraw
 
@@ -19,5 +24,19 @@ def landing():
     """
 
 
-for command in (enqueue, gates, claim, begin, merge, reconcile, status, withdraw):
+for command in (
+    enqueue,
+    gates,
+    ready,
+    select,
+    incident,
+    claim,
+    advance,
+    begin,
+    merge,
+    reconcile,
+    release,
+    status,
+    withdraw,
+):
     landing.add_command(command)
