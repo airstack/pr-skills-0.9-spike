@@ -19,6 +19,8 @@ class Pending(Wire):
     lane: Name
     fingerprint: Name
     repo: Name
+    sender: Name
+    execution: Name
 
 
 class Outstanding(Wire):
@@ -26,7 +28,14 @@ class Outstanding(Wire):
 
 
 def list_pending(ctx, p):
-    return {"entries": list(ctx.scan("board-pending/").values())}
+    entries = []
+    for item in ctx.scan("board-pending/").values():
+        row = ctx.get("publication/" + item["marker"])
+        effect = ctx.get("effect/" + row["effect"]["key"])
+        entries.append(
+            {**item, "sender": row["sender"], "execution": effect["execution"]}
+        )
+    return {"entries": entries}
 
 
 def recover(authority, forge, pending=None):
@@ -37,7 +46,9 @@ def recover(authority, forge, pending=None):
     for row in pending.data["entries"]:
         if row["repo"] != digest(forge.repo):
             raise Refused("board.repository_mismatch")
-        boards[row["board"]][row["marker"]] = row
+        boards[row["board"]][row["marker"]] = {
+            k: v for k, v in row.items() if k not in ("sender", "execution")
+        }
     missed = 0
     for number, intents in boards.items():
         if number != verify(forge.issue(number), authority.state):

@@ -11,6 +11,19 @@ The runtime does not contact the harness to prove it.
 Run `aos schema OPERATION` to inspect each request and response. Use the
 [ordinary CLI or SDK](contracts.md) and keep sensitive payloads on stdin.
 
+## Launch or retire a seat
+
+Both `seat.bind` and `seat.continue` check launch holds on the fleet, caller,
+target seat, lane and work. The check includes inherited assignments and
+observed issue links even when the caller omits them from the request.
+
+Use `seat.retire` only when the logical seat has finished. Read lane reports
+and receive referrals before retiring a director. Retirement permanently
+fences that seat and removes its private wake hints. Other recipients keep
+their hints. Unread lane orders stay with the lane under fresh delivery IDs.
+A later acknowledgment of a retired sender's message creates no wake for
+that sender. Use a handoff to keep the same logical seat and pending work.
+
 ## Replace one receiver
 
 1. The supervisor calls `handoff.begin` with the seat, its execution, a
@@ -43,7 +56,9 @@ Run `aos schema OPERATION` to inspect each request and response. Use the
 `inbox.send` takes a unique message ID, subject, optional body and one
 target such as `seat/ops`, `lane/deploy`, `pr/7`, `issue/9` or `fleet`.
 Without a key, the audience is fixed at publication. With a key, future
-matching seats also receive the current instruction. Replace a keyed
+matching seats also receive the current instruction. The current keyed
+audience drops recipients when they retire or leave the target scope.
+A lost seat keeps membership while it awaits a replacement. Replace a keyed
 instruction with a new message ID, the same target and key, and
 `replace` set to the current ID. Use `inbox.clear` for a keyed instruction
 or `inbox.cancel` for a transient message. Previous readers see a removal

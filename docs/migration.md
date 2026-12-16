@@ -99,15 +99,33 @@ from the verified v0.8.5 backup and leaves all controls in force. The
 commands cannot prove that a receiver, schedule or direct writer has
 stopped. The operator must verify this separately for every checkout.
 
+### Restart contract
+
+Keep the stopped source as an archive. The new fleet starts paused with
+fresh receivers for active seats only. Inventory counts retired seats,
+ended executions, resolved effects and closed decisions. Completed seats
+reserve their old IDs. Previous executions and their known routes remain
+fenced. The new authority retains implementer independence evidence.
+Resolved effects and decisions stay in the archive. Do not resubmit old
+intents to the new fleet. Inspect the destination if the outcome is uncertain.
+
+An unfinished execution, pending effect, open decision or unread mail to
+a retired seat blocks the transition. Reconcile these before stopping the
+old writers. Drain other assignments and dispose of external board work
+through the original tools. Never edit or discard records to force a fit.
+Detached conversion checks the input. Promotion also checks the active
+tree and every file in the source directories. Rehearse the entire
+transition on a private copy before scheduling the real upgrade.
+
 ### Scope
 
 This path accepts one director, coordinators and qualifying queued owners,
-each on the first active T3 execution. The primary checkout must have the
+each with one current T3 execution. Earlier executions must have ended. The primary checkout must have the
 only state directory at `.aos-pr-skills/state`. Every old writer must
 consult the released fleet loader or remain disabled. In addition to the
 paired stores and lock, only the released ignore marker, an empty board
 lock and empty pending hints for known executions are supported.
-Unexpected files, prior execution history, free-text pauses without
+Unexpected files, free-text pauses without
 mailbox controls, other stores and unresolved work block publication.
 If these checks fail, keep the old installation intact and reconcile there.
 
@@ -225,7 +243,7 @@ The script checks the tag against commit
 `dabf6923795c87542c7b6ad9624e4952e808c987` and reads it with `git archive`.
 It never checks out that repository. It creates its own temporary primary
 and linked checkout, Git history, host enrollment, runtime cache and stub
-executables. All five stages must print PASS.
+executables. All six stages must print PASS.
 
 1. The released launcher initializes a fleet. The released binding API
    creates a director, linked coordinator and linked owner. Released tools
@@ -241,10 +259,13 @@ executables. All five stages must print PASS.
    pin, message, pause and hold. The detached copy requires explicit consent
    for queue conversion. Releasing its pause leaves the PR held. Releasing
    its hold still leaves landing blocked until a fresh review.
-4. The installed promotion command rebuilds state from the verified backup
+4. The stopped fixture includes synthetic resolved effects, a closed
+   decision, a completed designer and a prior coordinator execution.
+   Attempts to reuse either thread or the retired execution ID fail.
+5. The installed promotion command rebuilds state from the verified backup
    under a new fleet identity. It independently checks operator consent,
    successor coverage, the owner assignment and the pending re-review task.
-5. Once the candidate passes validation, the old marker is sealed to the
+6. Once the candidate passes validation, the old marker is sealed to the
    digest of the host, candidate, repository and replacement plan. The
    rehearsal interrupts publication at rename. Rollback and a changed plan
    both fail. The exact retry succeeds. Old executions stay fenced, both

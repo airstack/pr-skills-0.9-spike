@@ -312,6 +312,32 @@ esac
             "Upgrade",
             actor=self.director,
         )
+        # Add terminal records only to this stopped disposable fixture.
+        # The old checkout must still load the augmented state after rollback.
+        state = self.source / "fleet.json"
+        data = json.loads(state.read_bytes())
+        lane_row = data["seats"][self.lane["AOS_AGENT"]]
+        ended = dict(
+            lane_row["executions"][-1],
+            id="prior-run",
+            thread="old-lane",
+            ended="2026-01-01T00:00:00Z",
+            reason="end",
+        )
+        lane_row["executions"].insert(0, ended)
+        data["seats"]["old-designer"] = dict(
+            lane_row,
+            id="old-designer",
+            skill="pr-designer",
+            status="completed",
+            executions=[dict(ended, id="retired-run", thread="old-designer-thread")],
+        )
+        data["effects"] = {
+            "finished": {"state": "done"},
+            "cancelled": {"state": "absent"},
+        }
+        data["decisions"] = {"finished": {"status": "closed"}}
+        state.write_text(json.dumps(data, sort_keys=True, indent=2))
         shutil.copytree(self.source, self.backup)
         print(
             "PASS v0.8.5 launcher, director, linked coordinator and owner, unclaimed landing, message, merge hold and fleet pause"
@@ -364,6 +390,16 @@ esac
 
         before = inspect(self.backup)
         require(not before["blockers"], str(before["blockers"]))
+        require(
+            (
+                before["retired"],
+                before["ended_executions"],
+                before["resolved_effects"],
+                before["resolved_decisions"],
+            )
+            == (1, 2, 2, 1),
+            "incomplete retirement preview",
+        )
         require(
             before["recheck_queued"]
             == [
@@ -546,7 +582,20 @@ esac
             "--node",
             "R_123",
         )
+        lead = self.director["AOS_AGENT"]
         tests = (
+            *(
+                (
+                    (*args, "--recheck-queued"),
+                    {**receivers, lead: {**receivers[lead], **attempt}},
+                    b"seat.receiver_in_use_or_fenced",
+                )
+                for attempt in (
+                    {"route": "t3:old-lane"},
+                    {"route": "t3:old-designer-thread"},
+                    {"execution": "retired-run"},
+                )
+            ),
             (args, receivers, b"migration.recheck_ack_required"),
             ((*args, "--recheck-queued"), {}, b"migration.successors_incomplete"),
             (
@@ -637,6 +686,18 @@ esac
             "missing controls",
         )
         require(current["migration/source"]["activation"] == "paused", "wrong phase")
+        require(
+            current.get("retired-id/old-designer")
+            and "seat/old-designer" not in current
+            and all(
+                not current["execution/" + key]["active"]
+                for key in ("retired-run", "prior-run")
+            ),
+            "old receiver regained authority",
+        )
+        print(
+            "PASS compact restart, ended executions and retired routes fenced, resolved journals archived"
+        )
         owner = self.owner["AOS_AGENT"]
         require(
             current["assignment/" + owner]["prs"] == [7]

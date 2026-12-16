@@ -49,6 +49,13 @@ bundled = (
                 supervision.project,
                 prefix="supervision/fact/",
             ),
+            Hook(
+                "retire-receiver",
+                "seat.execution.retired",
+                "project",
+                supervision.retire,
+                prefix="supervision/",
+            ),
         ),
         requires=("watch", "seat", "control"),
     ),
@@ -90,6 +97,7 @@ bundled = (
         hooks=(
             Hook("review-policy", "review.plan.*", "check", controls.check),
             Hook("pause-dispatch", "seat.execution.bound", "check", controls.check),
+            Hook("pause-continue", "seat.execution.continued", "check", controls.check),
         ),
     ),
     Plugin(

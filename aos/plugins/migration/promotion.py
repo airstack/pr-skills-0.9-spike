@@ -15,6 +15,7 @@ from aos.plugins import decode, inbox, seats
 from aos.plugins.runtime.inspection import check_package
 
 from .fence import locked, replace
+from .restart import active_ids, fence_history
 from .restore import populate
 from .snapshot import load, report, require
 
@@ -58,6 +59,8 @@ def validate(fence, snapshot):
     allowed = {
         "aliases",
         "epoch",
+        "effects",
+        "decisions",
         "fleet",
         "history",
         "inbox",
@@ -90,6 +93,11 @@ def validate(fence, snapshot):
     )
     ids = set()
     for row in data["seats"].values():
+        runs = row["executions"]
+        ids.update(run["id"] for run in runs)
+        if row["status"] == "completed":
+            require(all(run.get("ended") for run in runs), "execution_mismatch")
+            continue
         owner = row["id"] in data.get("assignments", {})
         require(
             (
@@ -99,12 +107,13 @@ def validate(fence, snapshot):
             )
             and row["status"] == "active"
             and (owner or not (row["prs"] or row["issues"]))
-            and len(row["executions"]) == 1
-            and row["executions"][0].get("thread")
-            and not row["executions"][0].get("subagent"),
+            and runs
+            and all(run.get("ended") for run in runs[:-1])
+            and runs[-1].get("thread")
+            and not runs[-1].get("subagent"),
             "unsupported_receiver",
         )
-        ids.add(row["executions"][0]["id"])
+
     require(
         any(
             row["scope"] == "fleet"
@@ -133,10 +142,7 @@ def renew(ctx, bound, successors, snapshot):
         )
         old = ctx.get("seat/" + sid)
         seats.fence(ctx, old, new.shutdown)
-        raw = "t3:" + snapshot.fleet["seats"][sid]["executions"][0]["thread"]
-        key = "route/" + digest(raw)
-        require(not ctx.get(key), "duplicate_route")
-        ctx.put(key, ctx.get("route/" + digest(old["route"])))
+    fence_history(ctx, snapshot)
     for sid, new in successors.items():
         seats.register(ctx, sid, new.execution, new.route)
         key = "seat/" + sid
@@ -185,7 +191,7 @@ def promote(
     )
     require(check_package(checkout, selected.writer) == "ok", "package_mismatch")
     receivers = msgspec.convert(successors, dict[Name, Successor])
-    require(set(receivers) == set(snapshot.fleet["seats"]), "successors_incomplete")
+    require(set(receivers) == active_ids(snapshot.fleet), "successors_incomplete")
     seal = "sealed-" + digest(
         [repository, node, selected.pin, enrollment.host(), receivers]
     )

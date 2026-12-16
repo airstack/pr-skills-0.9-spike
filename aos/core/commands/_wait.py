@@ -2,7 +2,7 @@
 
 import click
 
-from ..context import emit
+from ..context import deliver, emit
 from ..tracing import arming
 from ..watcher import client
 from ..watcher.arming import arm
@@ -12,6 +12,14 @@ def run(workspace, scope, timeout, *, background):
     if not scope and not workspace.receiver:
         raise click.UsageError("provide a scope or bind a seat with --as")
     with workspace.authority() as authority:
+        if not background:
+            result = authority.call(
+                "watch.wait", {"scope": scope, "timeout_ms": int(timeout * 1000)}
+            )
+            if result.exit_code:
+                deliver(result)
+            emit(result.data)
+            return
         store = authority.store
         plan = arm(store, workspace.receiver, scope, timeout)
         if plan.immediate is not None:
@@ -24,14 +32,12 @@ def run(workspace, scope, timeout, *, background):
             )
             return
     args = (workspace.root, plan.scope, plan.timeout, plan.caller)
-    if background:
-        if workspace.managed:
-            click.echo(
-                f"Experimental watch armed for up to {plan.timeout:g}s. On timeout check "
-                "the inbox, board and PRs. Run aos service watcher status for diagnostics "
-                "or aos watch-mode manual to opt out.",
-                err=True,
-            )
-        arming(workspace)
-        return client.background_wait(*args)
-    emit(client.wait(*args))
+    if workspace.managed:
+        click.echo(
+            f"Experimental watch armed for up to {plan.timeout:g}s. On timeout check "
+            "the inbox, board and PRs. Run aos service watcher status for diagnostics "
+            "or aos watch-mode manual to opt out.",
+            err=True,
+        )
+    arming(workspace)
+    return client.background_wait(*args)

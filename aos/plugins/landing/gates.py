@@ -20,16 +20,14 @@ class Manifest(Wire):
     required: tuple[Name, ...]
 
 
-def build(forge, evidence, pr, plan, signoff, cfg, required, proof):
+def build(forge, view, pr, plan, signoff, cfg, required, proof):
     steps = []
     verify = cfg.get("AOS_VERIFY_CMD")
     runner = cfg.get("AOS_GATE_RUNNER")
     if verify:
-        steps.append([verify, str(pr), evidence.head])
+        steps.append([verify, str(pr), view.evidence.head])
     if runner:
-        manifest = msgspec.json.decode(
-            _file(forge, evidence.base, MANIFEST), type=Manifest
-        )
+        manifest = msgspec.json.decode(_file(forge, view.tip, MANIFEST), type=Manifest)
         names = list(dict.fromkeys([*manifest.required, *required]))
         if not names or any(name not in manifest.commands for name in names):
             raise Refused("landing.gate_approval_required")
@@ -39,7 +37,7 @@ def build(forge, evidence, pr, plan, signoff, cfg, required, proof):
             for cmd in commands
         ):
             raise Refused("landing.invalid_gate_command")
-        steps.append([runner, str(pr), evidence.head, *commands])
+        steps.append([runner, str(pr), view.evidence.head, *commands])
     elif required:
         raise Refused("landing.missing_gate_runner")
     if not steps and not proof:
@@ -51,8 +49,8 @@ def build(forge, evidence, pr, plan, signoff, cfg, required, proof):
             raise Refused("landing.invalid_gate_path")
     return {
         "repo": forge.repo,
-        "base": evidence.base,
-        "head": evidence.head,
+        "base": view.tip,
+        "head": view.evidence.head,
         "pr": pr,
         "plan": plan,
         "signoff": digest(signoff),

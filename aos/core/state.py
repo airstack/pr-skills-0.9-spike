@@ -189,6 +189,16 @@ class State:
                 bounds = (start + "#", start + "$")
                 db.execute("DELETE FROM pending WHERE key>=? AND key<?", bounds)
                 db.execute("DELETE FROM fact WHERE key>=? AND key<?", bounds)
+            # Remove only this terminal recipient. A shared subject can still
+            # have unacknowledged deliveries for other seats.
+            for scope in ctx.retire_scopes:
+                db.execute(
+                    "DELETE FROM fact WHERE key IN (SELECT key FROM pending WHERE scope=? AND key GLOB 'wake/*')",
+                    (scope,),
+                )
+                db.execute(
+                    "DELETE FROM pending WHERE scope=? AND key GLOB 'wake/*'", (scope,)
+                )
             for scope in ctx.rotate_scopes:
                 rows = db.execute(
                     "SELECT id FROM pending WHERE scope=?", (scope,)

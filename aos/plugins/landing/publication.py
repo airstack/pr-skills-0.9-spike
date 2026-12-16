@@ -8,7 +8,7 @@ from aos.core.api import Refused
 from aos.core.registry import digest
 from aos.core.types import Head
 from aos.plugins import effects
-from aos.plugins.rounds.github import observe
+from aos.plugins.rounds.github import observation
 
 from . import preflight, rules, validation
 
@@ -78,12 +78,12 @@ def prepare(ctx, p):
 
 
 def merge(authority, forge, pr, head, issues, plan, generation, publish):
-    evidence = observe(forge, pr, issues, head)
-    signoff = preflight.inspect(forge, pr, head, plan, evidence)
+    view = observation(forge, pr, issues, head)
+    signoff = preflight.inspect(forge, pr, head, plan, view)
     payload = {
         "pr": pr,
         "head": head,
-        "evidence": evidence,
+        "evidence": view.evidence,
         "signoff": signoff,
         "plan": plan,
         "generation": generation,

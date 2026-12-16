@@ -10,9 +10,9 @@ from aos.core.context import deliver
 NUMBER = click.IntRange(1, 2**63 - 1)
 
 
-def call(workspace, operation, **params):
+def call(workspace, operation, *, intent_round=None, **params):
     with workspace.authority() as authority:
-        deliver(authority.call(operation, params))
+        deliver(authority.call(operation, params, round=intent_round))
 
 
 def command(operation, summary, example, *fields, prepare=None):
@@ -25,6 +25,12 @@ def command(operation, summary, example, *fields, prepare=None):
         call(workspace, operation, **params)
 
     callback = click.pass_obj(invoke)
+    if operation in ("control.hold", "control.release"):
+        callback = click.option(
+            "--round",
+            "intent_round",
+            help="Name a deliberate new hold cycle. Reuse the same value for retries.",
+        )(callback)
     for field in reversed(fields):
         callback = field(callback)
     return click.command(

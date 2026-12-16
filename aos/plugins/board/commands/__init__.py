@@ -1,9 +1,11 @@
 import click
 
+from .abandon import abandon
 from .close import close
 from .directive import directive
 from .heartbeat import heartbeat
 from .inbox import inbox
+from .pending import pending
 from .plan import plan
 from .read import read
 from .report import report
@@ -20,6 +22,8 @@ def board():
     """
 
 
+board.add_command(abandon)
+board.add_command(pending)
 board.add_command(directive)
 board.add_command(show)
 board.add_command(heartbeat)

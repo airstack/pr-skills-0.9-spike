@@ -6,7 +6,7 @@ import msgspec
 
 from aos.core.api import Refused
 from aos.core.registry import digest
-from aos.plugins.rounds.github import observe
+from aos.plugins.rounds.github import observation
 
 from . import gates, preflight, rules
 from .eligibility import eligible
@@ -83,14 +83,14 @@ def require(ctx, p):
 
 def validate(authority, forge, root, pr, head, issues, plan, approve):
     def snapshot():
-        evidence = observe(forge, pr, issues, head)
+        view = observation(forge, pr, issues, head)
         job = {}
-        signed = preflight.inspect(forge, pr, head, plan, evidence, details=job)
+        signed = preflight.inspect(forge, pr, head, plan, view, details=job)
         return {
             "pr": pr,
             "head": head,
             "plan": plan,
-            "evidence": evidence,
+            "evidence": view.evidence,
             "signoff": signed,
         }, job
 

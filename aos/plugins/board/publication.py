@@ -32,6 +32,8 @@ def intent(ctx, p):
     path = "publication/" + p.marker
     prior = ctx.get(path)
     if prior:
+        if prior["phase"] == "absent":
+            raise Refused("board.intent_abandoned")
         if (prior["lane"], prior["fingerprint"], prior["repo"], prior["sender"]) != (
             p.lane,
             p.fingerprint,
@@ -119,6 +121,8 @@ def confirm(ctx, p):
         or any(row[k] != getattr(p, k) for k in ("lane", "fingerprint", "repo"))
     ):
         raise Refused("board.wrong_intent")
+    if row["phase"] == "absent":
+        raise Refused("board.intent_abandoned")
     if row["comment"] and row["comment"] != p.comment:
         raise Refused("board.duplicate_destination")
     effect = row["effect"]

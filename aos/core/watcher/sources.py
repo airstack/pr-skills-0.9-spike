@@ -16,6 +16,13 @@ class Sources:
             health.setdefault("started", start)
             try:
                 result = await asyncio.to_thread(callback)
+                if getattr(result, "outcome", None) == "conflict":
+                    # A current local write won the race. Retry at normal cadence
+                    # without claiming a fresh scan or amplifying forge traffic.
+                    health.update(state="contended", failures=0)
+                    health.pop("error", None)
+                    await asyncio.sleep(max(1, seconds - (monotonic() - start)))
+                    continue
                 if result.exit_code:
                     raise RuntimeError(result.code)
                 data = getattr(result, "data", {}) if name == "pulls" else {}

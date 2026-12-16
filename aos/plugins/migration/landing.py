@@ -41,8 +41,9 @@ def preview(snapshot):
         all(
             row["skill"] in ("pr-director", "pr-coordinator", "pr-owner")
             and row["status"] == "active"
-            and len(row["executions"]) == 1
+            and bool(row["executions"])
             for row in data["seats"].values()
+            if row["status"] != "completed"
         ),
         "reconcile_seats",
     )

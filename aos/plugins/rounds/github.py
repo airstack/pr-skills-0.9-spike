@@ -2,6 +2,7 @@
 
 import base64
 import re
+from dataclasses import dataclass
 from hashlib import sha256
 from urllib.parse import quote
 
@@ -84,8 +85,21 @@ def _identity(row, pr):
     )
 
 
+@dataclass(frozen=True)
+class Observation:
+    """The tip and filenames are local inputs, outside the bounded wire payload."""
+
+    evidence: Evidence
+    tip: str
+    files: tuple[File, ...]
+
+
 def observe(forge, pr, issues, head):
-    """Hash the complete list once so large PRs fit the bounded request envelope."""
+    return observation(forge, pr, issues, head).evidence
+
+
+def observation(forge, pr, issues, head):
+    """Read review and landing inputs from one head and one base tip."""
     prefix = f"repos/{forge.repo}"
     path = f"{prefix}/pulls/{pr}"
     try:
@@ -106,6 +120,8 @@ def observe(forge, pr, issues, head):
             if not isinstance(rows, list) or len(rows) != min(100, count - len(files)):
                 raise Refused("review.incomplete_files")
             for row in rows:
+                if row.get("status") == "renamed" and not row.get("previous_filename"):
+                    raise Refused("review.incomplete_files")
                 files.append(
                     msgspec.convert(
                         {
@@ -126,7 +142,7 @@ def observe(forge, pr, issues, head):
         priority = next((x for x in priorities if x in all_labels), None)
         if _identity(forge.api(path), pr) != start:
             raise Refused("review.observation_changed")
-        return msgspec.convert(
+        evidence = msgspec.convert(
             {
                 "head": sha,
                 "base": merge_base,
@@ -142,6 +158,7 @@ def observe(forge, pr, issues, head):
             },
             Evidence,
         )
+        return Observation(evidence, base, tuple(files))
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise Refused("review.invalid_observation") from exc
 

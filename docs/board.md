@@ -87,3 +87,37 @@ The watcher can confirm interrupted posts from matching GitHub evidence.
 It cannot publish. A comment posted outside the enrolled command path
 does not grant authority or create local work. Manual edits require
 reconciliation. Always check GitHub directly after a source alarm.
+
+## Recover a directive or lane report that never reached GitHub
+
+First retry the **same** intent and content. The provider looks up the
+original comment. A confirmed match delivers the order or report without
+another post. If the result is still uncertain, leave the attempt pending.
+
+For an interrupted command with independent evidence that GitHub never
+accepted its post, the operator can close the attempt locally.
+
+1. Run `aos --operator board pending` in the installed checkout. Match the
+   marker, board number, lane, sender and execution to the incident.
+2. Stop the publishing command and its GitHub request. Verify that no
+   request can still arrive and that the comment was never posted. A timeout,
+   an empty page, an edit or a deleted comment cannot establish this.
+3. Use a short reference to the shutdown and absence evidence. Keep the
+   detailed evidence separately. The journal stores only a digest.
+
+```sh
+aos --operator board abandon MARKER --publisher-stopped --evidence incident-42
+```
+
+The operator attests to the evidence. The provider independently excludes
+active local publishers, checks the original board identity, reads all
+comment pages and verifies a stable count and update timestamp. A marker
+match, incomplete scan or changing board stops the repair. The watcher
+never decides absence.
+
+One transaction closes the journal entry, removes the pending reservation
+and retires the marker. Repeating the repair with the same evidence is
+safe. A delayed confirmation or a retry of the old post is refused. If
+the work is still needed, the authorized sender can publish a new intent.
+This command never changes GitHub and does not resolve rotation or terminal
+close operations.

@@ -143,6 +143,9 @@ def seats(db, authority, ended_after, coverage):
     observed = {}
     for eid, record in records(db, "execution").items():
         sid = record["seat"]
+        if record.get("migration_fence") is True:
+            require(record["active"] is False and "route" not in record)
+            continue
         require(sid in seats)
         if not record.get("route"):
             # A reserved successor is not yet a bound receiver.

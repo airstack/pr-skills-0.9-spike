@@ -37,3 +37,27 @@ class Polling(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(len(samples[1][1]["gaps"]), 32)
         self.assertEqual(samples[2][1]["last_ok_s"], 120)
         self.assertNotIn("gaps", samples[3][1])
+
+    async def test_conflicts_are_not_outages_or_successful_observations(self):
+        sources = Sources({"pulls": (60, None)})
+        samples = []
+
+        def conflict():
+            return SimpleNamespace(exit_code=2, outcome="conflict")
+
+        async def sleep(delay):
+            samples.append((delay, sources.status()["pulls"]))
+            if len(samples) == 8:
+                raise asyncio.CancelledError
+
+        with (
+            patch("aos.core.watcher.sources.asyncio.sleep", sleep),
+            self.assertRaises(asyncio.CancelledError),
+        ):
+            await sources.poll("pulls", 60, conflict)
+        for delay, health in samples:
+            self.assertGreater(delay, 50)
+            self.assertLessEqual(delay, 60)
+            self.assertEqual(health["failures"], 0)
+            self.assertIsNone(health["last_ok_s"])
+            self.assertEqual(health["state"], "contended")

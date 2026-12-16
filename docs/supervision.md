@@ -130,3 +130,12 @@ aos --repo-root . --as owner run-1 call supervision.resume '{"request":"approval
 Expiry, verified progress or replacement of that execution also ends the
 deferral. This wait never acknowledges or suppresses deliveries. Keep the
 ordinary watch armed. A late delivery still escalates after 120 seconds.
+
+## Local contention
+
+A revision conflict means a concurrent update won. The source reports
+`contended` and retries at its normal interval. The last complete
+observation keeps its original timestamp. Real source errors use bounded
+exponential backoff. A disconnected client attempts to reconnect within
+its original deadline plus startup allowance. Explicit shutdown returns
+exit 2 to a blocked background client with a manual check instruction.

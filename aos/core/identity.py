@@ -131,3 +131,27 @@ def active_seats(ctx, *, require_active_chain=False):
             yield row
         if row.get("active") or not require_active_chain:
             todo.extend(ctx.get("children/" + sid) or ())
+
+
+def selectors(ctx, seat):
+    """Resolve membership from the active chain, including the owner's tracked work."""
+    result = {"fleet", "seat/" + seat}
+    for row in ancestors(ctx, seat):
+        if row.get("lane"):
+            result.add("lane/" + row["lane"])
+        assignment = ctx.get("assignment/" + row["seat"]) or {}
+        for kind in ("pr", "issue"):
+            if row.get(kind):
+                result.add(f"{kind}/{row[kind]}")
+            if assignment.get("phase") != "released":
+                result.update(f"{kind}/{n}" for n in assignment.get(kind + "s", ()))
+    return result
+
+
+def retired(ctx, seat):
+    """A disabled or lost execution can still have a successor."""
+    key = "seat/" + seat
+    row = ctx.get(key)
+    return not row or (
+        not row["active"] and not row.get("lost") and not ctx.get("freeze/" + seat)
+    )

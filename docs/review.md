@@ -138,6 +138,39 @@ in place. If a reply is lost, inspect `landing ready` and `landing status`
 before acting. On a blocked advance or at the end of the batch, stop the
 child and use the normal reconciliation procedure.
 
+## Landing against an advanced default branch
+
+The review package covers the diff from the merge base. Landing reads
+policy at the current default branch tip, then verifies that both that
+tip and the reviewed head still match the final GitHub view. A clean PR
+can land after an unrelated PR advances the branch. GitHub must still
+report `MERGEABLE` and `CLEAN`, with the expected closing intent, signoff,
+local gates and no unresolved reviews.
+
+Use literal, double-quoted values in the committed `pr-skills.env`.
+The process environment cannot override this policy.
+
+- With `AOS_MERGE_ASIS_CI="no"` or no setting, a missing head run is
+  allowed. With `"yes"`, require successful checks unless every changed
+  path matches `AOS_MERGE_NOCI_PATHS`. Include both sides of renames.
+  A pattern without a slash matches only a root file. Existing checks
+  always have to pass, even for exempt files.
+- When a run is required and the base moved, a changed base path that
+  overlaps the PR or matches `AOS_MERGE_RISK_PATHS` requires a fresh
+  review against the updated base.
+- When the base moved and a PR touches `AOS_GENERATED_PATHS` outside
+  `AOS_GENERATED_EXCEPT`, refresh the PR if it also changes a generator
+  input or if the base gained generated files or inputs. Set
+  `AOS_GENERATED_INPUTS` for those input paths. With
+  `AOS_GENERATED_MATCH="file"`, only the same generated outputs count.
+  Input changes always count. This check is independent of CI exemptions.
+
+Path lists use space-separated case-sensitive globs. A star can match a
+slash. A path-dependent check stops at the forge limits of 3,000 PR
+files or 300 base changes. The adapter never starts CI, rebases or
+updates a branch, even with `AOS_GENERATED_CI="yes"`. With
+`AOS_MERGE_CI_START="manual"`, only a human starts a required run.
+
 ## Local checks before the grant
 
 Run `landing gates` after enqueue and before claim when local checks
@@ -153,13 +186,17 @@ aos --repo-root . --operator landing gates 7 --repo org/repo --head HEAD --issue
 
 Repeat with `--approve KEY` using that preview's `gate_key`. The adapter
 reads the destination again and refuses any change to the plan. The
-check result expires in one hour. A new attempt immediately invalidates
-any previous success. Long runs may require refreshing the scheduler
-before recording a result. No watcher runs local commands.
+check result expires in one hour or when the default branch tip changes.
+A new attempt immediately invalidates any previous success. Long runs
+may require refreshing the scheduler before recording a result.
+No watcher runs local commands.
 
 The trusted base's `pr-skills.env` can set `AOS_VERIFY_CMD` to a
 repository-relative executable taking the PR number and head SHA.
-When it sets `AOS_GATE_RUNNER`, commit an allowlist at
+For a command such as `just verify-pr`, commit an executable wrapper
+that passes these two arguments to the recipe. The adapter does not
+evaluate shell command strings.
+When the configuration sets `AOS_GATE_RUNNER`, commit an allowlist at
 `.aos-pr-skills/config/gates.json` in that same base.
 
 ```json
@@ -196,10 +233,6 @@ An edit requires a new approval.
   stops publication. Both passes share 30 seconds and each may read up
   to 16 MiB of encoded repository data. Pagination never renews the
   sixty-second grant. A slow or changing PR requires fresh verification.
-- Landing requires the current default branch tip as merge base, a clean
-  merge state and successful head checks. The adapter never starts CI,
-  rebases, updates a branch or waives missing checks. Manual CI waits
-  for a human.
 - The PR body and GitHub closing links must agree with the assigned
   issues. A commit cannot close extra issues. Unresolved threads,
   ambiguous tags, unverified holds or findings, and later discussion

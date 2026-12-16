@@ -147,6 +147,7 @@ class Context:
         self.read_deliveries = None
         self.delivery_version = None
         self.rotate_scopes = set()
+        self.retire_scopes = set()
         self.seen = {}
         self._original = {}
         self.changes = {}

@@ -173,6 +173,23 @@ def report(snapshot):
     for kind in ("reviews", "classifications", "referrals", "handoffs"):
         if data.get(kind) and not (recheck and kind in ("reviews", "classifications")):
             blockers.append(kind + ".requires_reconciliation")
+    active = {sid for sid, row in data["seats"].items() if row["status"] == "active"}
+    if any(
+        row["status"] == "completed"
+        and any(not run.get("ended") for run in row["executions"])
+        for row in data["seats"].values()
+    ):
+        blockers.append("seats.unfinished_execution")
+    if any(
+        (
+            m["op"] in ("keyed", "control")
+            and m["scope"] == "seat"
+            and m["target"] not in active
+        )
+        or any(pending and sid not in active for sid, pending in m["audience"].items())
+        for m in snapshot.mail
+    ):
+        blockers.append("mail.inactive_recipient")
     # State outside the two stores must have its own disposition before activation.
     leftovers = [
         name
@@ -188,6 +205,20 @@ def report(snapshot):
     ]
     return {
         "source_schema": 1,
+        "retired": sum(row["status"] == "completed" for row in data["seats"].values()),
+        "ended_executions": sum(
+            bool(run.get("ended"))
+            for row in data["seats"].values()
+            for run in row["executions"]
+        ),
+        "resolved_effects": sum(
+            row["state"] in ("done", "absent")
+            for row in data.get("effects", {}).values()
+        ),
+        "resolved_decisions": sum(
+            row["status"] in ("closed", "superseded")
+            for row in data.get("decisions", {}).values()
+        ),
         "digest": snapshot.digest,
         "epoch": data["epoch"],
         "seats": sum(row["status"] == "active" for row in data["seats"].values()),

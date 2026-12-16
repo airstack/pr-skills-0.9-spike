@@ -3,7 +3,7 @@
 from typing import Literal
 
 from aos.core.api import Name, Operation, Refused, Wire
-from aos.core.identity import active_seats
+from aos.core.identity import active_seats, selectors
 from aos.core.types import Number
 
 
@@ -43,6 +43,10 @@ def guard(ctx, pr=None, issue=None, lane=None, action="write"):
     for key, value in (("pr", pr), ("issue", issue), ("lane", lane)):
         if value is not None:
             scopes.add(f"{key}/{value}")
+    check_scopes(ctx, scopes, action)
+
+
+def check_scopes(ctx, scopes, action):
     for scope in sorted(scopes):
         for suffix in ("", "/" + action):
             if (ctx.get("control/" + scope + suffix) or {}).get("active"):
@@ -94,12 +98,18 @@ def release(ctx, p):
 
 
 def check(ctx, op, params, result):
-    guard(
-        ctx,
-        pr=getattr(params, "pr", None),
-        lane=getattr(params, "lane", None),
-        action="launch" if op.name == "seat.bind" else "write",
-    )
+    if op.name in ("seat.bind", "seat.continue"):
+        # Run after planning so the resolved lane, assigned work and inherited
+        # restrictions apply even when continuation supplies only execution IDs.
+        scopes = selectors(ctx, params.seat)
+        scopes.add("seat/" + ctx.actor.seat)
+        for scope in list(scopes):
+            if scope.startswith("pr/"):
+                row = ctx.get("scheduler/" + scope) or {}
+                scopes.update(f"issue/{number}" for number in row.get("issues", ()))
+        check_scopes(ctx, scopes, "launch")
+    else:
+        guard(ctx, pr=params.pr)
 
 
 operations = (

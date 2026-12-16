@@ -1,8 +1,11 @@
 """The actor publishes. Only fully verified destinations become local orders."""
 
+import fcntl
 import json
+import os
 import re
 import subprocess
+from contextlib import contextmanager
 
 from aos.core.api import Refused
 from aos.core.registry import digest
@@ -79,7 +82,28 @@ def verify(issue, state):
     return number
 
 
+@contextmanager
+def publication_guard(authority, *, repair=False):
+    """Exclude absence checks while a local publisher can still send a comment."""
+    # The directory is shared by linked worktrees. No state transaction spans I/O.
+    fd = os.open(authority.store.directory, os.O_DIRECTORY | os.O_RDONLY)
+    try:
+        mode = fcntl.LOCK_EX if repair else fcntl.LOCK_SH
+        try:
+            fcntl.flock(fd, mode | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise Refused("board.publisher_busy") from exc
+        yield
+    finally:
+        os.close(fd)
+
+
 def publish(authority, forge, lane, body, intent, *, report=False):
+    with publication_guard(authority):
+        return _publish(authority, forge, lane, body, intent, report)
+
+
+def _publish(authority, forge, lane, body, intent, report):
     if not body.strip() or len(body.encode()) > 32000 or "<!-- aos " in body:
         raise Refused("board.invalid_body")
     state = authority.state

@@ -1,7 +1,7 @@
 """Escalate the oldest eligible delivery per scope. No scans of historical activity."""
 
 from aos.core.delivery import held_subject, paused
-from aos.core.identity import ancestors
+from aos.core.identity import ancestors, retired
 
 GRACE_MS = 120_000
 CAP_MS = 86_400_000
@@ -31,7 +31,8 @@ def target(ctx, scope):
         or (
             receiver
             and (
-                paused(ctx, "seat/" + sid)
+                not receiver["active"]
+                or paused(ctx, "seat/" + sid)
                 or manual(ctx, receiver)
                 or ctx.get("freeze/" + sid)
             )
@@ -82,6 +83,8 @@ def evaluate(ctx, *, write):
         if row["subject"].startswith("supervision/") or not scope.startswith(
             ("lane/", "seat/")
         ):
+            continue
+        if scope.startswith("seat/") and retired(ctx, scope[5:]):
             continue
         grouped.setdefault(scope, []).append(row)
     clocks = {k[len(CLOCK) :]: v for k, v in ctx.scan(CLOCK).items()}

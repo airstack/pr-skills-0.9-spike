@@ -2,6 +2,8 @@ from uuid import UUID
 
 import click
 
+from ..context import deliver, emit
+
 
 @click.command()
 @click.argument("scope_or_id")
@@ -24,5 +26,13 @@ def ack(workspace, scope_or_id, id):
         except ValueError as exc:
             raise click.BadParameter("expected a delivery ID") from exc
         scope = None
-    with workspace.session() as (store, result):
-        result["result"] = store.ack(scope, id, workspace.receiver)
+    with workspace.authority() as authority:
+        result = authority.call("watch.ack", {"scope": scope, "delivery": id})
+        if result.exit_code:
+            deliver(result)
+        store = authority.store
+        emit(
+            dict(
+                result.data, pending=store.counts(), history_drops=store.history.dropped
+            )
+        )

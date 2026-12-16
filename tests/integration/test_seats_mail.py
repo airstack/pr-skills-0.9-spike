@@ -222,3 +222,101 @@ class Seats(unittest.TestCase):
             self.lead.call("handoff.complete", {**self.base, "successor": "new"}).code,
             "handoff.reconcile_required",
         )
+
+    def test_continuation_rechecks_original_launch_scope_and_keeps_hints(self):
+        owner = self.bind(self.lane, "lost", "owner", issue=9, pr=7)
+        self.ok(
+            self.lead,
+            "inbox.send",
+            {"target": "lost", "message": "m", "subject": "brief"},
+        )
+        old = owner.store.wait("@self", owner.caller)
+        self.begin()
+        self.ok(self.lead, "handoff.disable", self.disable(lost={"lost": "e-lost"}))
+        successor = self.successor("new")
+        self.attest(successor)
+        self.ok(self.lead, "handoff.complete", {**self.base, "successor": "new"})
+        resume = {
+            "seat": "lost",
+            "execution": "current",
+            "previous": "e-lost",
+            "route": "new-route",
+        }
+        for field, value in (
+            ("issue", 9),
+            ("pr", 7),
+            ("seat", "lost"),
+            ("lane", "deploy"),
+        ):
+            hold = {"token": field, field: value, "action": "launch"}
+            self.ok(self.lead, "control.hold", hold)
+            self.assertEqual(
+                successor.call("seat.continue", resume).code, field + "_held"
+            )
+            self.ok(self.lead, "control.release", hold)
+        self.ok(successor, "seat.continue", resume)
+        actor = self.session("lost", "current")
+        self.assertNotEqual(actor.store.wait("@self", actor.caller).id, old.id)
+        self.assertEqual(
+            self.ok(actor, "inbox.read", {"message": "m"})["subject"], "brief"
+        )
+
+    def test_lane_directive_survives_retirement_of_its_coordinator(self):
+        self.ok(self.lead, "board.accept", {"board": 1, "comment": 7, "lane": "deploy"})
+        first = self.lane.store.wait("@self", self.lane.caller)
+        self.ok(self.lead, "seat.retire", {"seat": "ops", "execution": "e-ops"})
+        replacement = self.bind(self.lead, "other-ops", "coordinator", lane="deploy")
+        current = replacement.store.wait("@self", replacement.caller)
+        self.assertEqual(current.signal, first.signal)
+        self.assertNotEqual(current.id, first.id)
+
+    def test_launch_checks_implicit_assignment_and_linked_issues(self):
+        owner = self.bind(self.lane, "o", "owner")
+        self.ok(
+            self.operator,
+            "scheduler.observe",
+            {
+                "pr": 7,
+                "state": "open",
+                "generation": 1,
+                "head": "a" * 40,
+                "branch": "demo",
+                "issues": [42],
+            },
+        )
+        self.ok(
+            self.lane,
+            "scheduler.reserve",
+            {"owner": "o", "request": "task", "terminal": "land", "prs": [7]},
+        )
+        self.ok(self.lane, "scheduler.dispatch", {"owner": "o", "request": "task"})
+        self.ok(
+            self.lead,
+            "control.hold",
+            {"issue": 42, "action": "launch", "token": "stop"},
+        )
+        request = {
+            "seat": "r",
+            "identity": "r",
+            "execution": "rr",
+            "role": "reviewer",
+            "parent": "o",
+        }
+        self.assertEqual(owner.call("seat.bind", request).code, "issue_held")
+        designer = {**request, "role": "designer", "parent": "lead", "pr": 7}
+        self.assertEqual(self.lead.call("seat.bind", designer).code, "issue_held")
+
+    def test_unaccepted_referral_requires_director_handoff_or_receipt(self):
+        self.ok(
+            self.operator,
+            "scheduler.refer",
+            {"request": "open", "reference": "question", "issues": [9]},
+        )
+        for name in ("ops", "other"):
+            self.ok(self.lead, "seat.retire", {"seat": name, "execution": "e-" + name})
+        target = {"seat": "lead", "execution": "e-lead"}
+        self.assertEqual(
+            self.operator.call("seat.retire", target).code, "seat.requests_open"
+        )
+        self.ok(self.lead, "scheduler.receive", {"request": "open"})
+        self.ok(self.operator, "seat.retire", target)

@@ -44,11 +44,19 @@ operations = tuple(
 
 class Wait(Wire):
     scope: Annotated[str, msgspec.Meta(max_length=128)] | None = None
-    timeout_ms: Annotated[int, msgspec.Meta(ge=0, le=86400000)] = 0
+    timeout_ms: Annotated[
+        int,
+        msgspec.Meta(
+            ge=0,
+            le=86400000,
+            description="Blocking time after authorization, independent of the request planning budget.",
+        ),
+    ] = 0
 
 
 class Ack(Wire):
     delivery: UUID
+    scope: Annotated[str, msgspec.Meta(max_length=128)] | None = None
 
 
 class Waiting(Wire):
@@ -71,14 +79,13 @@ def wait(authority, request):
     return {
         "delivery": reply["delivery"],
         "mode": reply.get("mode", "watch"),
-        "next": None
-        if reply["delivery"]
-        else "Check sources manually and run aos service watcher status.",
+        "next": reply.get("next"),
     }
 
 
 def ack(authority, request):
-    return {"result": authority.store.ack(None, request.delivery, authority.caller)}
+    receiver = None if authority.caller == OPERATOR else authority.caller
+    return {"result": authority.store.ack(request.scope, request.delivery, receiver)}
 
 
 roles = (

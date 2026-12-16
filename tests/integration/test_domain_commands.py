@@ -114,3 +114,13 @@ class DomainCommands(unittest.TestCase):
         self.assertEqual(data["events"][0]["type"], "cli.invoked")
         self.assertEqual(data["events"][0]["data"]["op"], "seat.bind")
         self.assertEqual(len(data["events"]), 5)
+
+    def test_control_round_distinguishes_retry_from_next_cycle(self):
+        self.execute("control hold maint")
+        self.execute("control release maint")
+        old = self.runner.invoke(cli, ["control", "hold", "maint"])
+        self.assertEqual(old.exit_code, 1)
+        self.assertIn("intent_superseded", old.output)
+        for verb in ("hold", "release"):
+            command = f"control {verb} maint --round second"
+            self.assertEqual(self.execute(command), self.execute(command))

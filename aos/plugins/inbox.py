@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 import msgspec
 
 from aos.core.api import Name, Operation, Refused, Wire
-from aos.core.identity import active_seats, ancestors
+from aos.core.identity import active_seats, ancestors, retired, selectors
 from aos.core.registry import digest
 
 Selector = Annotated[
@@ -82,21 +82,6 @@ class Status(Wire):
     counts: dict[str, int]
 
 
-def selectors(ctx, seat):
-    """Resolve membership from the active chain, including the owner's tracked work."""
-    result = {"fleet", "seat/" + seat}
-    for row in ancestors(ctx, seat):
-        if row.get("lane"):
-            result.add("lane/" + row["lane"])
-        assignment = ctx.get("assignment/" + row["seat"]) or {}
-        for kind in ("pr", "issue"):
-            if row.get(kind):
-                result.add(f"{kind}/{row[kind]}")
-            if assignment.get("phase") != "released":
-                result.update(f"{kind}/{n}" for n in assignment.get(kind + "s", ()))
-    return result
-
-
 def superior(ctx, seat):
     return ctx.actor.role == "director" or any(
         r["seat"] == ctx.actor.seat for r in ancestors(ctx, seat)
@@ -162,6 +147,9 @@ def refresh(ctx, seat):
         if not scopes or (row["key"] and row["target"] not in scopes):
             if current and current.get("lost"):
                 continue
+            if row["key"] and row["state"] == "current" and seat in row["audience"]:
+                row["audience"].remove(seat)
+                ctx.put("inbox/" + message, row)
             ctx.delete(path)
         elif (
             entry["execution"] != current["execution"]
@@ -302,7 +290,7 @@ def ack(ctx, p):
         if entry["state"] == "acked":
             continue
         ctx.put(path, {**entry, "state": "acked"})
-        if row["notify_ack"]:
+        if row["notify_ack"] and not retired(ctx, row["sender"]):
             ctx.notify("seat/" + row["sender"], "inbox.acknowledged", path)
     return {"messages": p.messages}
 

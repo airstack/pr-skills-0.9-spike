@@ -154,7 +154,7 @@ def register(
     ctx.put(address, claim)
 
 
-def fence(ctx, row, evidence):
+def fence(ctx, row, evidence, *, terminal=False):
     sid, execution = row["seat"], row["execution"]
     stopped = {"seat": sid, "active": False, "evidence": digest(evidence)}
     current = ctx.get("execution/" + execution) or {}
@@ -167,7 +167,10 @@ def fence(ctx, row, evidence):
         routes.add(f"{current['harness']}:{current['native']}")
     for route in routes:
         ctx.put("route/" + digest(route), {**stopped, "execution": execution})
-    ctx.rotate_scopes.add("seat/" + sid)
+    if terminal:
+        ctx.retire_scopes.add("seat/" + sid)
+    else:
+        ctx.rotate_scopes.add("seat/" + sid)
     if row["role"] == "coordinator" and row["lane"]:
         ctx.rotate_scopes.add("lane/" + row["lane"])
 
@@ -195,6 +198,8 @@ def bind(ctx, p):
     key = "seat/" + p.seat
     if p.seat == "operator":
         raise Refused("seat.reserved")
+    if ctx.get("retired-id/" + p.seat):
+        raise Refused("seat_or_execution_in_use")
     if ctx.production and (not p.route or not p.routing_verified):
         raise Refused("seat.route_required")
     row = {**msgspec.to_builtins(p), "active": True, "route": p.route or p.execution}
@@ -300,10 +305,20 @@ def retire(ctx, p):
         if not item or p.seat in (item["owner"], item["requester"]):
             raise Refused("seat.decision_open")
     if seat["role"] == "director":
+        # A transport ack does not consume a report or accept a referral.
+        # Only this director can resolve those subjects. Handoff keeps its ID.
+        if any(
+            row.get("recipient") == p.seat and not row["read"]
+            for row in ctx.scan("board/").values()
+        ) or any(
+            row["root"] == p.seat and not row["received"]
+            for row in ctx.scan("referral/").values()
+        ):
+            raise Refused("seat.requests_open")
         ctx.delete("fleet/director")
     if seat["role"] == "coordinator" and seat["lane"]:
         ctx.delete("lane/" + seat["lane"])
-    fence(ctx, seat, p.evidence)
+    fence(ctx, seat, p.evidence, terminal=True)
     membership(ctx, seat, False)
     ctx.put(key, {**seat, "active": False})
     inbox.refresh(ctx, p.seat)

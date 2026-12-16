@@ -94,6 +94,8 @@ print(json.dumps(dict(aos=1, op="protocol.current", v=1,
   has revision zero. A deleted key retains its revision. `budget_ms`
   defaults to 2,000 with a 30,000 maximum. This bounds writer waits and
   checks planning time. It cannot interrupt arbitrary Python code.
+  A blocking `watch.wait` starts a separate `timeout_ms` after authorization,
+  capped by the configured watch limit. Allow time for startup and transport.
 - Each reply has `aos`, `outcome`, `code`, a fresh UUID `trace`, `data`,
   and nullable `rev` and `key`. The registry publishes each operation's
   successful data schema under `result`. Core validates planned results
@@ -190,3 +192,22 @@ does not authenticate a caller. The SDK uses `sdk.apply(preview.data)`.
 The spike supports single-operation repairs for seat retirement, control
 release and landing reconciliation. Batch repair, migration, bounded
 receipt retention and remote execution remain open.
+
+
+## Repeating a hold
+
+Run `aos control hold maintenance --round change-2` for a new cycle
+after the first release. Repeat the same round on retries, including
+after compaction. Release with `aos control release maintenance --round
+change-2`. The release also requires the original holder or an operator.
+The round identifies intent and grants no permissions.
+
+## Replacing a bundled provider
+
+The [provider substitution check](../tests/integration/test_provider_swap.py)
+registers a second protocol implementation and selects it in an isolated
+workspace. The same client, commands and schemas work with a stricter
+generation rule. The provider selection changes the writer pin. Requests
+from the previous registry fail. Providers that call sibling modules
+directly still depend on their Python functions and state layout. This
+test establishes the operation boundary for protocol only.

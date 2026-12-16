@@ -133,13 +133,20 @@ def wait(root, scope, timeout, caller=None):
     hard_limit = deadline + START_LIMIT
     for attempt in range(3):
         try:
-            return request(
+            reply = request(
                 root,
                 "wait",
                 scope=scope,
                 caller=caller,
                 timeout=max(0, deadline - monotonic()),
             )
+            reply.setdefault("mode", "watch")
+            if reply["delivery"] is None:
+                reply.setdefault(
+                    "next",
+                    "Check the source manually and run aos service watcher status. Use aos watch-mode manual to opt out for this execution.",
+                )
+            return reply
         except (FileNotFoundError, ConnectionError):
             if attempt == 2:
                 raise
@@ -175,12 +182,8 @@ if __name__ == "__main__":
             json.loads(sys.argv[4]) if len(sys.argv) > 4 else None,
         )
     except (ValueError, OSError) as exc:
-        raise SystemExit(
-            f"Watcher unavailable: {exc}. Check the source manually."
-        ) from exc
-    if reply["delivery"] is None:
-        reply.setdefault(
-            "next",
-            "Check the source manually and run aos service watcher status. Use aos watch-mode manual to opt out for this execution.",
+        print(
+            f"Watcher unavailable: {exc}. Check the source manually.", file=sys.stderr
         )
+        raise SystemExit(2) from exc
     print(json.dumps(reply))

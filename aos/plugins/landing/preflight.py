@@ -6,7 +6,7 @@ from aos.core.api import Refused
 from aos.core.registry import digest
 from aos.plugins.rounds.github import ENV, _file
 
-from . import gates, pagination, resolutions
+from . import asis, gates, pagination, resolutions
 
 CLOSE = re.compile(
     r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?\s*(?:([\w.-]+/[\w.-]+|https?://github\.com/[\w.-]+/[\w.-]+/issues/))?(?:#|(?<=/))(\d+)\b",
@@ -61,12 +61,14 @@ def closing(row, repo, expected):
         raise Refused("landing.closing_intent_mismatch")
 
 
-def ci(row, manual):
+def ci(row, manual, *, required):
     nodes = row["last"]["nodes"]
     if len(nodes) != 1 or nodes[0]["commit"]["oid"] != row["headRefOid"]:
         raise Refused("landing.unknown_ci_head")
     rollup = nodes[0]["commit"]["statusCheckRollup"]
-    checks = _nodes(rollup["contexts"]) if rollup else []
+    if rollup is None and not required:
+        return
+    checks = _nodes(rollup["contexts"]) if rollup is not None else []
     if (
         not checks
         or rollup["state"] != "SUCCESS"
@@ -151,29 +153,45 @@ def signoff(row, plan):
     )
 
 
+OPTIONS = {
+    "AOS_MERGE_CI_START": ("auto", "manual"),
+    "AOS_MERGE_ASIS_CI": ("", "yes", "no"),
+    "AOS_GENERATED_CI": ("", "yes", "no"),
+    "AOS_GENERATED_MATCH": ("", "any", "file"),
+}
+FIELDS = {
+    *OPTIONS,
+    "AOS_BASE_BRANCH",
+    "AOS_GATE_RUNNER",
+    "AOS_VERIFY_CMD",
+    "AOS_MERGE_NOCI_PATHS",
+    "AOS_MERGE_RISK_PATHS",
+    "AOS_GENERATED_PATHS",
+    "AOS_GENERATED_EXCEPT",
+    "AOS_GENERATED_INPUTS",
+}
+
+
 def policy(forge, base):
-    env = _file(forge, base, ENV)
     cfg = {}
-    for line in env.splitlines():
-        if not re.match(
-            r"^\s*(?:export\s+)?(?:AOS_MERGE_CI_START|AOS_MERGE_ASIS_CI|AOS_BASE_BRANCH|AOS_GATE_RUNNER|AOS_VERIFY_CMD)\b",
-            line,
-        ):
+    for line in _file(forge, base, ENV).splitlines():
+        start = re.match(r"^\s*(?:export\s+)?(AOS_\w+)\b", line)
+        if not start or start[1] not in FIELDS:
             continue
         entry = re.fullmatch(r'(AOS_\w+)="([^"]*)"', line)
         if not entry or entry[1] in cfg:
             raise Refused("landing.invalid_policy")
+        if entry[1] in OPTIONS and entry[2] not in OPTIONS[entry[1]]:
+            raise Refused("landing.invalid_policy")
         cfg[entry[1]] = entry[2]
-    if cfg.get("AOS_MERGE_CI_START", "auto") not in ("auto", "manual") or cfg.get(
-        "AOS_MERGE_ASIS_CI", "no"
-    ) not in ("yes", "no"):
-        raise Refused("landing.invalid_policy")
     return cfg
 
 
-def inspect(forge, pr, head, plan, evidence, *, details=None):
+def inspect(forge, pr, head, plan, view, *, details=None):
     try:
-        cfg = policy(forge, evidence.base)
+        cfg = policy(forge, view.tip)
+        need_run = asis.require_run(forge, view, cfg)
+        # Read the mutable refs last. Policy and deltas above use immutable SHAs.
         branch, row = pagination.read(forge, pr, head)
         if (
             row["state"] != "OPEN"
@@ -184,10 +202,10 @@ def inspect(forge, pr, head, plan, evidence, *, details=None):
         if (
             row["baseRefName"] != branch
             or branch != cfg.get("AOS_BASE_BRANCH", branch)
-            or row["baseRefOid"] != evidence.base
+            or row["baseRefOid"] != view.tip
         ):
             raise Refused("landing.refresh_base_and_review")
-        ci(row, cfg.get("AOS_MERGE_CI_START") == "manual")
+        ci(row, cfg.get("AOS_MERGE_CI_START") == "manual", required=need_run)
         if (
             row["mergeable"] != "MERGEABLE"
             or row["mergeStateStatus"] != "CLEAN"
@@ -195,9 +213,9 @@ def inspect(forge, pr, head, plan, evidence, *, details=None):
             or row["autoMergeRequest"] is not None
         ):
             raise Refused("landing.not_ready")
-        closing(row, forge.repo, evidence.issues)
+        closing(row, forge.repo, view.evidence.issues)
         signed, required, proof = signoff(row, plan)
-        job = gates.build(forge, evidence, pr, plan, signed, cfg, required, proof)
+        job = gates.build(forge, view, pr, plan, signed, cfg, required, proof)
         if job:
             signed["receipts"] = [
                 entry["receipt"] for entry in proof if "receipt" in entry

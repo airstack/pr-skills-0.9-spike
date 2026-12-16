@@ -439,3 +439,42 @@ class Migration(unittest.TestCase):
                 self.assertEqual(res.exit_code, 0, res.exception)
                 self.assertEqual((source / "fleet.json").read_bytes(), original)
                 self.assertFalse((common / "aos").exists())
+
+    def test_restart_requires_finished_receivers_and_accounted_mail(self):
+        import copy
+
+        old = copy.deepcopy(self.data["seats"]["ops"])
+        old.update(id="old", status="completed")
+        run = old["executions"][0]
+        run.update(id="prior", thread="old-thread")
+        self.data["seats"]["old"] = old
+        self.data["decisions"] = {"done": {"status": "closed"}}
+        self.data["effects"] = {
+            "sent": {"state": "done"},
+            "not-sent": {"state": "absent"},
+        }
+        self.save()
+        self.assertIn("seats.unfinished_execution", inspect(self.src)["blockers"])
+        run["ended"] = "done"
+        self.save()
+        result = inspect(self.src)
+        self.assertEqual(result["blockers"], [])
+        self.assertEqual(
+            (
+                result["retired"],
+                result["ended_executions"],
+                result["resolved_effects"],
+                result["resolved_decisions"],
+            ),
+            (1, 1, 2, 1),
+        )
+        with closing(sqlite3.connect(self.src / "inbox.sqlite3")) as db:
+            db.execute("INSERT INTO audience VALUES(2,'old',1)")
+            db.commit()
+        self.assertIn("mail.inactive_recipient", inspect(self.src)["blockers"])
+        self.data["effects"]["sent"]["state"] = "pending"
+        self.data["decisions"]["done"]["status"] = "open"
+        self.save()
+        self.assertTrue(
+            {"effects.pending", "decisions.open"} <= set(inspect(self.src)["blockers"])
+        )

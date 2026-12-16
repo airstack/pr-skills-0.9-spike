@@ -42,3 +42,42 @@ skill. Unreferenced scripts still need a check for hook and updater callers.
 The [integration suite](../tests/integration/) groups scenarios by capability.
 The [installation suite](../tests/installation/) runs the packaged command
 from outside the source checkout. Neither exercises a live harness.
+
+## Observed v0.8.5 calls
+
+This crosswalk covers the command and operation pairs in the pre-port
+capture. A dash in the target column means a decision or missing behavior
+blocks a mechanical replacement. A mapped command still needs an installed
+call-site test including role, inputs, output interpretation and failure
+behavior. Captured children can be implementation details.
+
+| Released route | Candidate entry | Port check |
+| --- | --- | --- |
+| `protocol ROLE` | — | The new `protocol current` and `protocol complete` own receipts only. Supply the role-specific file list, paging, setup and recovery procedure. |
+| `seats whoami`, `seats inventory` | — | Preserve self-identification and scoped receiver inventory. The launcher injects the bound execution. Only operators can use full state export. |
+| `seats guard`, `fleet check`, `fleet paused` | — | Check each protected action at the authority. Provide a read-only preflight for work done outside domain commands. A snapshot of a pause cannot grant permission to write. |
+| `seats assign`, `seats reserve`, `seats track`, `seats bind-pr` | `seat bind`, `scheduler reserve`, `scheduler dispatch`, `scheduler bind`, `issue link` | Preserve reservation before external dispatch and check the resulting receiver. |
+| `seats show`, `seats retire` | `seat status`, `seat retire` | Test ended execution and pending acknowledgment. |
+| `seats end`, `seats abandon` | — | Separate a recoverable stop from permanent retirement and cancellation of an unstarted assignment. |
+| `scheduler next`, `scheduler placement` | — | Retain the next-action decision and route selection for the installed harness. Admission and model selection alone do not cover these decisions. |
+| `message inbox`, `message send`, `message ack` | `inbox list`, `inbox read`, `inbox send`, `inbox ack` | Keep private body reads separate from notification acknowledgment. |
+| `board inbox`, `board ack`, `board show` | `board inbox`, `board read`, `board show` | Check order identity and targeted consumption rather than copying an old cursor. |
+| `board watch`, `board sweep`, `pr sweep` | `watch`, `board inbox`, `scheduler sync`, `pr sweep` | Test both configured modes, fresh evidence and explicit source checks. |
+| `board landing show`, `board landing enqueue`, `board landing claim`, `board landing renew` | `landing status`, `landing enqueue`, `landing claim`, `landing renew` | Name an exact merger execution and grant generation. |
+| `board landing activate`, `board landing done`, `board landing confirm`, `merge land` | `landing claim`, `landing merge`, `landing reconcile`, `landing release` | Replace the sequence as a unit. Prove shutdown, publication and uncertain-outcome handling. |
+| `review classify`, `review plan`, `review attest`, `review status`, `review verify` | Same paths | Check new evidence, plan identity, findings and package arguments. |
+| `review verdict` | `review status`, `review verify` | Read aggregate results and separately check current eligibility. |
+| `project sync`, `project status`, `status` | `scheduler sync`, `project status`, `pr status` | Use the freshness fields. Bare `status` counts notifications. |
+| `claim-issue`, `issue brief`, `pr brief`, `pr closing` | `issue claim`, `issue brief`, `pr brief`, `pr closing-intent` | Check issue sets and current reservation ownership. |
+| `pr resolution`, `pr review-package`, `read-files`, `models pick` | Same paths | Verify path roots, package digests and selected harness. |
+| `tag` | `tag`, `board directive`, `board report` | Map by action. Check remaining claim, assignment and round-start tags against actual consumers before dropping them. |
+| `effects post`, `effects posted`, `effects reconcile` | Provider-owned journal or `effect prepare`, `effect reconcile` | A provider must reconcile its own writes. Never journal a provider action twice. |
+| `events tag`, `events landing` | — | Internal observations. Verify attribution with the companion before retiring the old outbox. |
+| `thread guard`, `thread done`, `runtime t3` | `thread guard`, `thread done`, `runtime inspect` | Recheck settlement risk. The harness performs thread mutations. |
+| `thread start` | — | Preserve the actual launch and registration procedure for each harness. |
+| `workspace`, `worktree dirty` | `workspace scratch`, `workspace dirty` | Keep private work separate from shared PR artifacts. |
+| `help` | `--help` | No enrollment needed. |
+
+The capture also includes unidentified calls and incomplete operations on
+`review` and `board landing`. Keep these unclassified. The recorder omits
+arguments, so it cannot prove which syntax was attempted.
