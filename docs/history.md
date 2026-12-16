@@ -86,9 +86,15 @@ Pages use `aos: 1` and include each event's local sequence. A missing store
 invalidates an existing cursor. Pruning releases interned names after
 their last retained use.
 
-With `--history`, an ordinary command records its registered name, caller,
+With `--history` or an exported `AOS_HISTORY=yes`, an ordinary command records its registered name, caller,
 completion code and elapsed time. Operation traces point back to the command.
 No arguments, environment values, transcript text or output are recorded.
 The reader, switch and schema commands do not record themselves. An interrupted
 command or a process replaced by the idle watch client can lack its completion
 record. Use the operation trace and current state to investigate missing outcomes.
+
+The flag affects this invocation. Read-only inspection, setup, telemetry
+and history queries skip command tracing. The detached watcher starts
+with a separate minimal environment. Its internal maintenance cycles
+do not write CLI traces. A waiting process replaces itself with the
+small socket client and has no command completion trace.

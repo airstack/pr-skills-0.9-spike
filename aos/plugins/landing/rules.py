@@ -212,6 +212,7 @@ def reconcile(ctx: Context, request: Reconcile) -> dict:
             key,
             {
                 "phase": "landed",
+                "landed_ms": ctx.now_ms,
                 "head": request.head,
                 "merge_sha": request.merge_sha,
                 "root": row["root"],

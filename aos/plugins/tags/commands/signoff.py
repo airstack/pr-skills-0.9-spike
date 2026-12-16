@@ -1,3 +1,5 @@
+import re
+
 import click
 import msgspec
 
@@ -18,9 +20,14 @@ from aos.plugins.rounds.github import observe
     multiple=True,
     help="Additional approved gate name to require before merge.",
 )
+@click.option(
+    "--after-comment",
+    type=click.IntRange(1),
+    help="Prior invalidated signoff comment ID for a repeat on the same plan.",
+)
 @click.option("--publish", is_flag=True)
 @click.pass_obj
-def signoff(workspace, pr, repo, issues, head, plan, gates, publish):
+def signoff(workspace, pr, repo, issues, head, plan, gates, after_comment, publish):
     """Publish one verified PR owner signoff at an exact head and plan.
 
     Example
@@ -33,12 +40,17 @@ def signoff(workspace, pr, repo, issues, head, plan, gates, publish):
     login = forge.api("user")["login"]
     with workspace.authority() as authority:
         actor = authority.caller.seat
+        if not re.fullmatch(r"[a-zA-Z0-9_-]+", actor) or actor.startswith("hist-"):
+            raise Refused("tag.invalid_agent")
         approved = sorted(set(msgspec.convert(gates, tuple[Name, ...])))
         fields = " gates=" + ",".join(approved) if approved else ""
+        if after_comment:
+            fields += f" after={after_comment}"
         tag = f"<!-- @aos action=signoff skill=pr-owner agent={actor} head={head} plan={plan}{fields} v=2 -->"
         text = f"Review complete at {head}.\n\n{tag}"
         payload = {
             "pr": pr,
+            "after_comment": after_comment,
             "head": head,
             "plan": plan,
             "login": login,

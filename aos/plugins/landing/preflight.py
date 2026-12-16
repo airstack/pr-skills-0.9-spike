@@ -230,6 +230,9 @@ def inspect(forge, pr, head, plan, evidence, *, details=None):
         signed, required, proof = signoff(row, plan)
         job = gates.build(forge, evidence, pr, plan, signed, cfg, required, proof)
         if job:
+            signed["receipts"] = [
+                entry["receipt"] for entry in proof if "receipt" in entry
+            ]
             signed["gate_key"] = digest(job)
             if details is not None:
                 details.update(job)

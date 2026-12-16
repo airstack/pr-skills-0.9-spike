@@ -26,7 +26,16 @@ def attach(group, prefix=()):
     """Name commands from their registered paths. Never retain argv, input or output."""
     for name, command in group.commands.items():
         path = (*prefix, name)
-        if path[0] in {"events", "telemetry", "switch", "activity", "schema"}:
+        if path[0] in {
+            "events",
+            "telemetry",
+            "switch",
+            "activity",
+            "schema",
+            "setup",
+            "runtime",
+            "read-files",
+        }:
             continue
         if isinstance(command, click.Group):
             attach(command, path)

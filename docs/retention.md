@@ -37,10 +37,21 @@ Run `python -m benchmarks.retention` to create an isolated temporary workspace.
 The probe binds and retires 128 owners with protocol completions and compacts
 them in batches of eight. It checks the reported byte change against SQLite.
 
-One local run reduced encoded resource bodies from 94,647 to 59,173 bytes.
-Receipt bytes rose from 35,598 to 41,586. The slowest of 16 apply calls took
-1.11 ms. The database still occupied 225,280 bytes of pages after the run,
-up from 217,088. SQLite can reuse free space within pages. The probe includes
-open database, WAL and shared memory sizes separately from the payload totals.
-These observations depend on the route lengths and machine. They do not
-establish a disk ceiling. Receipts, tombstones and receiver fences still grow.
+## Automatic maintenance
+
+Once per minute the managed watcher checks a page of up to 32 seats and
+32 landing records. After 24 hours it can compact up to eight retired
+seats and one landed PR per pass. Pending work defers cleanup. Restart
+resets the scan position and revisiting an item is harmless. Without the
+watcher, operators can still run the commands above.
+
+Every write drops obsolete response bodies and their reference lists
+in the transaction that supersedes them. A compact key and revision
+remain so late retries still fail. This also works without a watcher.
+
+A local 128-seat probe reduced resource bodies from 105,682 to 65,856
+bytes. Receipts, including retained keys, grew from 4,361 to 12,934
+bytes during manual cleanup. Automatic sweeps use resource checks and
+create no sweep receipts. SQLite retains reusable pages. These numbers
+measure payloads, not a fixed disk ceiling. Unique retry keys, tombstones
+and execution fences still occupy space.

@@ -1,4 +1,4 @@
-"""Resolve only chronologically ordered, same-author releases and owner acknowledgments."""
+"""Resolve only chronologically ordered, same-author releases and independent acknowledgments."""
 
 import re
 
@@ -50,19 +50,26 @@ def resolved(activity, owner, login):
             ):
                 raise Refused("landing.unverified_release")
         elif action == "finding":
-            findings[ident] = stamp
+            findings[ident] = stamp, actor
         else:
             ids = tag.get("ids", "")
-            if (
-                actor != owner
-                or author != login
-                or tag.get("skill") != "pr-owner"
-                or not re.fullmatch(r"[1-9]\d*(?:,[1-9]\d*)*", ids)
-            ):
+            if not re.fullmatch(r"[1-9]\d*(?:,[1-9]\d*)*", ids):
+                raise Refused("landing.unverified_ack")
+            if actor == owner:
+                if author != login or tag.get("skill") != "pr-owner":
+                    raise Refused("landing.unverified_ack")
+            elif tag.get("skill") == "pr-implementer":
+                proof[-1]["receipt"] = {
+                    "comment": ident,
+                    "actor": actor,
+                    "login": author,
+                    "body": digest(item["body"]),
+                }
+            else:
                 raise Refused("landing.unverified_ack")
             for number in ids.split(","):
                 prior = findings.pop(int(number), None)
-                if not prior or prior >= stamp:
+                if not prior or prior[0] >= stamp or prior[1] == actor:
                     raise Refused("landing.unverified_ack")
     if holds or findings:
         raise Refused("landing.verify_public_hold_or_finding")

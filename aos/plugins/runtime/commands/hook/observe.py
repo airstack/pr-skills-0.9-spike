@@ -36,7 +36,7 @@ def handle(workspace, harness, event, raw):
     ):
         return
     address = digest(f"{harness}:{session}")
-    with workspace.authority() as reader:
+    with workspace.authority(readonly=True) as reader:
 
         def load(key):
             record = reader.state.read(key)[1]

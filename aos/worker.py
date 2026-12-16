@@ -13,6 +13,7 @@ def sources(root, generation):
     from .plugins.board.github import GitHub
     from .plugins.board.recovery import recover
     from .plugins.board.repository import lookup
+    from .plugins.retention import maintenance
     from .plugins.scheduler.github import synchronize
     from .sdk import connect
 
@@ -57,6 +58,7 @@ def sources(root, generation):
                 fenced(lambda a: a.provider_call("supervision.tick", {})),
             ),
             "decisions": (5, fenced(lambda a: a.provider_call("decision.expire", {}))),
+            "retention": (60, fenced(maintenance.callback())),
             "pulls": (60, fenced(refresh)),
             "board": (30, fenced(reconcile)),
         }

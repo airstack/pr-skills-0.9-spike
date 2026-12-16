@@ -8,6 +8,7 @@ from aos.core.api import Name, Operation, Refused, Wire, encode
 from aos.core.registry import digest
 from aos.core.types import Number
 
+from . import maintenance
 from .rules import landed, retired
 
 
@@ -69,6 +70,7 @@ def apply(ctx, p):
 
 
 operations = (
+    maintenance.operation,
     Operation(
         "retention.preview",
         Target,

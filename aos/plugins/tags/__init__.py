@@ -6,6 +6,8 @@ from aos.plugins import effects
 from aos.plugins.rounds.contracts import Evidence
 from aos.plugins.rounds.rules import verify_current
 
+from . import feedback
+
 
 class Signoff(Wire):
     pr: Number
@@ -14,9 +16,10 @@ class Signoff(Wire):
     evidence: Evidence
     login: Name
     body: Name
+    after_comment: Number | None = None
 
 
-class Published(Signoff):
+class Published(Signoff, kw_only=True):
     comment: Number
 
 
@@ -32,14 +35,30 @@ def verify(ctx, p):
         raise Refused("tag.classified_plan_required")
 
 
+def _key(p):
+    base = f"tag/signoff/{p.pr}/{p.plan}"
+    return f"{base}/{p.after_comment}" if p.after_comment else base
+
+
 def prepare(ctx, p):
     verify(ctx, p)
-    key = f"tag/signoff/{p.pr}/{p.plan}"
+    key = _key(p)
     prior = ctx.get(key)
     if prior:
+        if (
+            prior["phase"] == "confirmed"
+            and (ctx.get(f"signoff/{p.pr}") or {}).get("comment") != prior["comment"]
+        ):
+            raise Refused("tag.signoff_invalidated")
         if prior["body"] != p.body or prior["login"] != p.login:
             raise Refused("tag.conflicting_intent")
         return {"phase": prior["phase"], "comment": prior["comment"]}
+    if p.after_comment and (
+        ctx.get(f"signoff/{p.pr}")
+        or ctx.get(f"tag/invalidated/{p.pr}")
+        != {"plan": p.plan, "comment": p.after_comment}
+    ):
+        raise Refused("tag.wrong_prior_signoff")
     effect = effects.prepare(
         ctx,
         effects.Prepare(
@@ -48,6 +67,7 @@ def prepare(ctx, p):
             revision=p.plan,
             pr=p.pr,
             fingerprint=p.body,
+            intent=p.after_comment or 0,
         ),
     )
     ctx.put(
@@ -65,7 +85,7 @@ def prepare(ctx, p):
 
 def confirm(ctx, p):
     verify(ctx, p)
-    key = f"tag/signoff/{p.pr}/{p.plan}"
+    key = _key(p)
     prior = ctx.get(key)
     if (
         not prior
@@ -101,6 +121,7 @@ def confirm(ctx, p):
 
 
 operations = (
+    *feedback.operations,
     Operation(
         "tag.prepare",
         Signoff,

@@ -1,5 +1,6 @@
 """Compose bundled commands once. Help does not open the workspace."""
 
+import os
 import sqlite3
 from pathlib import Path
 
@@ -31,7 +32,24 @@ from .plugins.threads.commands import thread
 from .plugins.workspace.commands import commands as workspace_commands
 
 
-@click.group(context_settings={"help_option_names": ["-h", "--help"]})
+class Root(click.Group):
+    """Resolve command-only help before opening a checkout or authenticating."""
+
+    def resolve_command(self, ctx, args):
+        if args and args[-1] in ("--help", "-h"):
+            command, context = self, ctx
+            for name in args[:-1]:
+                if not isinstance(command, click.Group) or name not in command.commands:
+                    break
+                command = command.commands[name]
+                context = click.Context(command, info_name=name, parent=context)
+            else:
+                click.echo(context.get_help())
+                ctx.exit()
+        return super().resolve_command(ctx, args)
+
+
+@click.group(cls=Root, context_settings={"help_option_names": ["-h", "--help"]})
 @click.option(
     "--workspace",
     default="demo",
@@ -74,6 +92,7 @@ def cli(ctx, workspace, history, actor, repo_root, operator):
       aos import tests/fixtures/synthetic.jsonl
       aos wait pr/7
     """
+    history = history or os.environ.get("AOS_HISTORY") == "yes"
     if not workspace.isalnum():
         raise click.BadParameter("use an alphanumeric name", param_hint="--workspace")
     root = Path(__file__).resolve().parents[1] / "local" / workspace
@@ -101,7 +120,7 @@ def cli(ctx, workspace, history, actor, repo_root, operator):
     repo = node = None
     try:
         root = location(repo_root)
-        if ctx.invoked_subcommand not in {"fleet", "host"}:
+        if ctx.invoked_subcommand not in {"fleet", "host", "setup", "runtime"}:
             config = root / "plugins.json"
             selected = registry(config.read_bytes() if config.exists() else None)
             repo, node = inspect(root, selected.pin)

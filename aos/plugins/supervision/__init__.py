@@ -2,6 +2,9 @@
 
 from aos.core.api import Name, Operation, Wire
 
+from .defer import operations as waits
+from .facts import project as project
+from .progress import Progress, configure_op, runtime
 from .timers import evaluate
 
 
@@ -16,7 +19,7 @@ class Overdue(Wire):
     operator_due: bool
 
 
-class Health(Wire):
+class Health(Progress):
     pending: int
     held: int
     overdue: int
@@ -29,14 +32,16 @@ class Health(Wire):
 
 
 def inspect(ctx, p):
-    return evaluate(ctx, write=False)
+    return evaluate(ctx, write=False) | runtime(ctx, False)
 
 
 def tick(ctx, p):
-    return evaluate(ctx, write=True)
+    return evaluate(ctx, write=True) | runtime(ctx, True)
 
 
 operations = (
+    *waits,
+    configure_op,
     Operation(
         "supervision.health",
         Empty,

@@ -144,6 +144,7 @@ class Authority:
         )
         ctx.provider = provider
         ctx.read_pending = state.pending
+        ctx.read_keys = state.keys
         ctx.read_deliveries = state.deliveries
         with state.db as db:
             db.execute(
@@ -165,7 +166,9 @@ class Authority:
             )
             if receipt:
                 rev, refs, body = receipt
-                if any(ctx.revision(k) != rev for k in msgspec.json.decode(refs)):
+                if refs is None or any(
+                    ctx.revision(k) != rev for k in msgspec.json.decode(refs)
+                ):
                     raise Refused("intent_superseded")
                 # An old grant receipt must never restart the holder's lease clock.
                 if op.replay == "verify":
@@ -202,14 +205,30 @@ class Authority:
             except msgspec.ValidationError:
                 return Result("error", "invalid_plugin_result", trace, {})
             for hook in self.registry.hooks:
+                if hook.mode == "project" and (not ctx.changes or op.kind == "read"):
+                    continue
                 if hook.matches(op.event):
                     changes = ctx.changes.copy()
                     wakes = ctx.wakes.copy()
                     hook.run(ctx, op, params, result.copy())
+                    if hook.mode == "project":
+                        ctx.derived.update(k for k in ctx.changes if k not in changes)
+                        if ctx.wakes != wakes or any(
+                            not k.startswith(hook.prefix)
+                            and (
+                                k not in changes
+                                or k not in ctx.changes
+                                or changes[k] != ctx.changes[k]
+                            )
+                            for k in changes.keys() | ctx.changes.keys()
+                        ):
+                            raise Refused("hook_mutation")
+                        continue
                     if ctx.changes != changes or (
                         hook.mode == "check" and ctx.wakes != wakes
                     ):
                         raise Refused("hook_mutation")
+            superseded = list(state.superseded(ctx))
         if monotonic() >= deadline:
             raise TimeoutError
         if preview or plan is not None:
@@ -246,7 +265,12 @@ class Authority:
             for scope, reason, subject in sorted(ctx.wakes)
         ]
         rev = state.commit(
-            ctx, key if op.replay != "resource" else None, encoded, signals, deadline
+            ctx,
+            key if op.replay != "resource" else None,
+            encoded,
+            signals,
+            deadline,
+            superseded=superseded,
         )
         return Result(
             "pending" if signals else "ok", "committed", trace, result, rev, key

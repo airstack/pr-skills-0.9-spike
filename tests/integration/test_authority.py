@@ -7,7 +7,7 @@ from contextlib import ExitStack
 from pathlib import Path
 from uuid import UUID
 
-from aos.core.api import Caller
+from aos.core.api import Caller, Hook
 from aos.core.watcher import client
 from aos.sdk import connect
 from tests.integration.support import until
@@ -41,6 +41,24 @@ class Fleet(unittest.TestCase):
         return self.stack.enter_context(
             connect(self.root, Caller(name, execution), history=True)
         )
+
+    def test_projection_cannot_rewrite_domain_state_or_emit_wakes(self):
+        for action in (
+            lambda ctx: ctx.delete("seat/d"),
+            lambda ctx: ctx.notify("seat/d", "bad", "seat/d"),
+        ):
+            hooks = self.operator.registry.hooks
+            hooks.append(
+                Hook(
+                    "test", "*", "project", lambda ctx, *_, fn=action: fn(ctx), "test/"
+                )
+            )
+            try:
+                result = self.operator.call("control.hold", {"token": "x"})
+                self.assertEqual(result.code, "hook_mutation")
+                self.assertTrue(self.operator.state.read("seat/d")[1])
+            finally:
+                hooks.pop()
 
     def test_new_head_independence_then_grant_and_reconcile(self):
         owner = self.bind(self.director, "owner", "o")
@@ -93,6 +111,7 @@ class Fleet(unittest.TestCase):
         self.director.call("board.accept", {"board": 7, "comment": 8, "lane": "ops"})
         self.assertEqual(self.operator.apply(preview.data).code, "committed")
         self.assertEqual(self.operator.apply(preview.data).code, "duplicate")
+        self.assertEqual(self.operator.state.receipt(hold.key), (hold.rev, None, None))
         self.assertEqual(
             self.operator.call("control.hold", {"token": "t"}).code, "intent_superseded"
         )

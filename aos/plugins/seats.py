@@ -133,6 +133,13 @@ def register(
         harness, native = protocol, address_id
     if native and not harness:
         raise Refused("seat.harness_required")
+    claim = {"seat": seat, "execution": execution, "active": True}
+    if native:
+        alias = "route/" + digest(f"{harness}:{native}")
+        if alias != address:
+            if ctx.get(alias):
+                raise Refused("seat.receiver_in_use_or_fenced")
+            ctx.put(alias, claim)
     receiver = {"seat": seat, "active": True, "route": route}
     for field, value in (
         ("started_ms", ctx.now_ms),
@@ -144,7 +151,7 @@ def register(
         if value:
             receiver[field] = value
     ctx.put(key, receiver)
-    ctx.put(address, {"seat": seat, "execution": execution, "active": True})
+    ctx.put(address, claim)
 
 
 def fence(ctx, row, evidence):
@@ -155,7 +162,11 @@ def fence(ctx, row, evidence):
         "execution/" + execution,
         {**current, **stopped, "route": row["route"], "ended_ms": ctx.now_ms},
     )
-    ctx.put("route/" + digest(row["route"]), {**stopped, "execution": execution})
+    routes = {row["route"]}
+    if current.get("native") and current.get("harness"):
+        routes.add(f"{current['harness']}:{current['native']}")
+    for route in routes:
+        ctx.put("route/" + digest(route), {**stopped, "execution": execution})
     ctx.rotate_scopes.add("seat/" + sid)
     if row["role"] == "coordinator" and row["lane"]:
         ctx.rotate_scopes.add("lane/" + row["lane"])

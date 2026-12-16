@@ -147,3 +147,28 @@ class Retention(unittest.TestCase):
             self.o.call("landing.enqueue", {**pr, "issue": 42}, round="again").code,
             "landing.already_landed",
         )
+
+    def test_automatic_cleanup_respects_the_window_and_stops_after_compaction(self):
+        from unittest.mock import patch
+
+        from aos.plugins.retention.maintenance import WINDOW_MS
+
+        self.ok(self.i, "protocol.complete", generation=1, digest=HEAD)
+        self.ok(self.o, "seat.retire", seat="i", execution="exec-i")
+        ended = msgspec.json.decode(self.op.state.read("execution/exec-i")[1])[
+            "ended_ms"
+        ]
+        self.assertEqual(self.op.call("retention.sweep", {}).code, "provider_required")
+        self.assertEqual(
+            self.op.provider_call("retention.sweep", {}).data["changed"], 0
+        )
+        with patch(
+            "aos.core.engine.time_ns", return_value=(ended + WINDOW_MS) * 1_000_000
+        ):
+            first = self.op.provider_call("retention.sweep", {})
+            self.assertEqual(first.data["changed"], 1)
+            self.assertEqual(
+                self.op.provider_call("retention.sweep", {}).code, "unchanged"
+            )
+        self.assertIsNone(self.op.state.read("protocol/exec-i")[1])
+        self.assertTrue(self.op.state.read("execution/exec-i")[1])

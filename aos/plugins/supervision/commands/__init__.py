@@ -1,3 +1,4 @@
+from .quiet import quiet
 from .switch import switch
 
-commands = (switch,)
+commands = (switch, quiet)

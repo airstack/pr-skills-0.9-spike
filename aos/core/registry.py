@@ -40,12 +40,18 @@ class Registry:
                     raise ValueError("duplicate or misplaced operation")
                 self.operations[op.name] = op
                 self.decoders[op.name] = msgspec.json.Decoder(op.params)
+            for hook in plugin.hooks:
+                if hook.mode == "project" and (
+                    not hook.prefix.startswith(slot + "/")
+                    or not hook.prefix.endswith("/")
+                ):
+                    raise ValueError("projector needs an owned namespace")
             self.hooks.extend(plugin.hooks)
         if len({h.name for h in self.hooks}) != len(self.hooks):
             raise ValueError("duplicate hook")
         events = {op.event for op in self.operations.values()}
         for hook in self.hooks:
-            if hook.mode not in ("check", "required") or not any(
+            if hook.mode not in ("check", "required", "project") or not any(
                 hook.matches(event) for event in events
             ):
                 raise ValueError("invalid or unbound hook")
@@ -90,6 +96,7 @@ class Registry:
                 for name, op in self.operations.items()
             },
             "hooks": [
-                {"name": h.name, "mode": h.mode, "match": h.match} for h in self.hooks
+                {"name": h.name, "mode": h.mode, "match": h.match, "prefix": h.prefix}
+                for h in self.hooks
             ],
         }

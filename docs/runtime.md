@@ -1,5 +1,51 @@
 # Model choices and session hooks
 
+## Inspect before dispatch
+
+Run these from the installed checkout. Bound seats omit `--operator`.
+
+```sh
+.aos-pr-skills/aos --operator runtime inspect
+.aos-pr-skills/aos --operator setup check --role director --role coordinator
+.aos-pr-skills/aos --operator setup check --role implementer --harness codex
+```
+
+`runtime inspect` reports local harness markers, loaded operations, registered
+services and enrollment. Codex markers take priority over inherited Claude
+markers. `AOS_RUNTIME` and `AOS_T3=0|1` override detection. No session IDs,
+private paths or provider probes appear in the report. The installed check
+compares the active runtime pin to the checkout lock and checks the launcher,
+telemetry adapter, plugin manifest and dependency lock against it. Use the
+[package verifier](packaging.md) for a complete audit. A missing runtime cache
+prevents the launcher itself from starting. Prepare it before these checks.
+
+`setup check` adds a file-only check of machine routes. By default it checks
+all roles against T3 instances. A role without a usable route, a missing panel
+member, an invalid input or an installed check failure returns exit 1.
+Discovery age is advisory. The default freshness window is 14 days, configurable
+through `AOS_MACHINE_STALE_DAYS` in repository settings. Missing discovery dates
+give `unknown`. Provider access remains unknown until dispatch. Dynamic fleet
+exclusions and seat overrides are reflected in `models explain`.
+
+Both commands can run before enrollment. Neither creates a workspace,
+changes policy, records events or enrolls a host. An offline workspace
+checks only the bundled registry and its own configuration.
+
+## Read bounded excerpts
+
+```sh
+aos read-files -C 1 README.md:1-20 'docs/runtime.md:/compact/'
+```
+
+Each spec selects a file, a 1-based inclusive line range (omit the upper
+limit to read to the end), or regex matches with context. Use paths relative
+to the invoking checkout root, or the current directory offline. Only regular
+UTF-8 checkout files up to 2 MiB are accepted. The reader skips Git metadata
+and paths outside that root. A failed spec returns exit 1 after processing
+the others. Lines over 2,000 characters are clipped. `--max-chars` defaults
+to 25,000 across all excerpts. For truncated regex output, the continuation
+covers the current group. Narrow the expression for later matches.
+
 ## Resolve before dispatch
 
 The runtime reads schema 1 policy from the main checkout's
@@ -50,16 +96,34 @@ name an individual `--model`.
 
 ## Observe session boundaries
 
-Connect the harness's JSON event on standard input to one command.
+Print a project settings fragment. This writes only to stdout. Merge the
+desired command entries with the project's existing settings. Enable only
+the events supported by the installed harness and check its loaded settings.
+
+```sh
+.aos-pr-skills/aos --operator runtime hooks claude
+.aos-pr-skills/aos --operator runtime hooks codex --launcher "$PWD/.aos-pr-skills/aos"
+```
+
+Claude defaults to its project directory and uses the `compact` matcher for
+`SessionStart`. Codex defaults to the checkout root as its working directory.
+Use an explicit launcher path for callbacks that run in a subdirectory.
+The installed launcher selects the invoking checkout, requires no operator
+flag for a hook and limits the hook process to three seconds.
+
+The equivalent development commands take the harness's JSON on stdin.
 
 ```sh
 aos --repo-root . hook observe claude
 aos --repo-root . hook observe codex
 ```
 
-The route must be exactly `claude:SESSION` or `codex:SESSION` and bound
-to an active execution. Thread-only routes cannot establish a provider
-session. The hook ignores subagents, reviewers, mismatched sessions,
+Bind a verified `claude:SESSION` or `codex:SESSION` route, or include
+`--harness codex --native SESSION` (or the Claude equivalent) when binding
+a verified `t3:THREAD` route. The native session address is reserved and
+fenced together with the thread. Both must still identify the same active
+execution when the observation commits. A new execution needs its own
+registration. A thread ID alone never identifies a provider session. The hook ignores subagents, reviewers, mismatched sessions,
 unknown events, broken setup and input over 64 KiB. A supplied
 `--as` must match the route. Observation never grants authority.
 

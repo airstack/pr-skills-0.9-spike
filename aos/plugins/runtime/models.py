@@ -133,11 +133,44 @@ def choose(ctx, p, *, record):
         else None
     )
     vendors = set((previous or {}).get("vendors", ()))
+    selected, gaps = select_routes(policy, models, effort, notes, vendors, ctx)
+    if record and selected and p.pr:
+        key = f"runtime/pick/{p.pr}/{policy.role}"
+        value = {
+            "models": [route.model for route in selected],
+            "vendors": sorted({route.vendor for route in selected if route.vendor}),
+            "effort": effort,
+            "revision": policy.revision,
+            "reason": p.reason,
+        }
+        if value != ctx.get(key):
+            ctx.put(key, value)
+    return {
+        "role": policy.role,
+        "kind": policy.kind,
+        "revision": policy.revision,
+        "limits": msgspec.to_builtins(policy.limits),
+        "choices": [_choice(r, effort) for r in selected],
+        "gaps": gaps,
+        "notes": list(dict.fromkeys(notes)),
+    }
+
+
+def explain(ctx, p):
+    return choose(ctx, p, record=False)
+
+
+def pick(ctx, p):
+    return choose(ctx, p, record=True)
+
+
+def select_routes(policy, models, effort, notes, vendors=(), ctx=None):
+    """File-only checks use the same choice rules without fleet exclusions."""
     candidates = {}
     for route in policy.routes:
         if route.model not in models and route.model not in policy.substitutes.values():
             continue
-        if not _usable(ctx, route):
+        if ctx is not None and not _usable(ctx, route):
             notes.append("avoided")
         elif route.efforts and effort not in route.efforts:
             notes.append("effort_unavailable")
@@ -175,31 +208,4 @@ def choose(ctx, p, *, record):
             notes.append("fallback")
     if any(route.vendor in vendors for route in selected):
         notes.append("same_vendor")
-    if record and selected and p.pr:
-        key = f"runtime/pick/{p.pr}/{policy.role}"
-        value = {
-            "models": [route.model for route in selected],
-            "vendors": sorted({route.vendor for route in selected if route.vendor}),
-            "effort": effort,
-            "revision": policy.revision,
-            "reason": p.reason,
-        }
-        if value != ctx.get(key):
-            ctx.put(key, value)
-    return {
-        "role": policy.role,
-        "kind": policy.kind,
-        "revision": policy.revision,
-        "limits": msgspec.to_builtins(policy.limits),
-        "choices": [_choice(r, effort) for r in selected],
-        "gaps": gaps,
-        "notes": list(dict.fromkeys(notes)),
-    }
-
-
-def explain(ctx, p):
-    return choose(ctx, p, record=False)
-
-
-def pick(ctx, p):
-    return choose(ctx, p, record=True)
+    return selected, gaps

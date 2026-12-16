@@ -97,10 +97,13 @@ class Operation:
 class Hook:
     name: str
     match: str
-    mode: Literal["check", "required"]
+    mode: Literal["check", "required", "project"]
     run: Callable
+    prefix: str = ""
 
     def matches(self, name):
+        if self.match == "*":
+            return True
         if self.match.endswith(".*"):
             return name.startswith(self.match[:-1])
         return self.match == name
@@ -133,12 +136,14 @@ class Context:
         self.ranges = {}
         self.pending_checks = {}
         self.read_pending = None
+        self.read_keys = None
         self.read_deliveries = None
         self.delivery_version = None
         self.rotate_scopes = set()
         self.seen = {}
         self._original = {}
         self.changes = {}
+        self.derived = set()
         self.wakes = set()
 
     def deliveries(self):
@@ -177,6 +182,20 @@ class Context:
             self.seen[key] = rev
             self._original[key] = raw
         return self.seen[key]
+
+    def before(self, key):
+        """Return the value before any staged writes, retaining its precondition."""
+        self.revision(key)
+        raw = self._original[key]
+        return msgspec.json.decode(raw) if raw is not None else None
+
+    def candidates(self, prefix, after="", limit=32):
+        """Page advisory candidates. Always read actual targets with get before acting."""
+        if not prefix.endswith("/") or not 1 <= limit <= 128 or not self.read_keys:
+            raise Refused("invalid_page")
+        if after and not after.startswith(prefix):
+            raise Refused("invalid_cursor")
+        return self.read_keys(prefix, after, limit)
 
     def get(self, key):
         self.revision(key)

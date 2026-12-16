@@ -194,3 +194,127 @@ class Runtime(unittest.TestCase):
             self.assertFalse(self.observe("claude", "PreCompact"))
         (self.config / "config.json").write_text("not JSON")
         self.assertFalse(self.observe("claude", "PreCompact"))
+
+    def test_registered_t3_session_and_fence(self):
+        from aos.core.registry import digest
+
+        payload = {
+            "role": "director",
+            "identity": "lead",
+            "seat": "d",
+            "execution": "exec",
+            "route": "t3:thread",
+            "routing_verified": True,
+            "harness": "codex",
+            "native": "local",
+        }
+        with self.workspace.authority() as authority:
+            self.assertEqual(authority.call("seat.bind", payload).code, "committed")
+        self.assertFalse(self.observe("codex", "PreCompact", session_id="thread"))
+        self.assertFalse(self.observe("claude", "PreCompact"))
+        self.assertFalse(self.observe("codex", "PostCompact"))
+        self.assertFalse(self.observe("codex", "PreCompact"))
+        self.assertIn("handoff", self.observe("codex", "PostCompact"))
+        self.assertFalse(self.observe("codex", "PreCompact"))
+        with self.workspace.authority() as authority:
+            self.assertEqual(
+                authority.call(
+                    "seat.retire",
+                    {"seat": "d", "execution": "exec", "evidence": "shutdown"},
+                ).code,
+                "committed",
+            )
+            for address in ["t3:thread", "codex:local"]:
+                row = authority.state.read("route/" + digest(address))[1]
+                self.assertFalse(json.loads(row)["active"])
+            retry = {
+                **payload,
+                "seat": "second",
+                "execution": "next",
+                "route": "t3:other",
+            }
+            self.assertEqual(
+                authority.call("seat.bind", retry).code,
+                "seat.receiver_in_use_or_fenced",
+            )
+            self.assertEqual(
+                authority.call("seat.bind", {**retry, "native": "fresh"}).code,
+                "committed",
+            )
+        self.assertFalse(self.observe("codex", "PostCompact"))
+        self.assertFalse(self.observe("codex", "PreCompact", session_id="fresh"))
+        self.assertIn(
+            "handoff", self.observe("codex", "PostCompact", session_id="fresh")
+        )
+
+    def test_offline_checks_never_create_state_or_print_identifiers(self):
+        from aos.plugins.runtime.commands import runtime, setup
+
+        runner = CliRunner()
+        self.machine["discoveredAt"] = "2020-01-01T00:00:00Z"
+        self.save()
+        with patch.dict(
+            "os.environ",
+            {
+                "CLAUDECODE": "1",
+                "CODEX_SESSION_ID": "privateID",
+                "T3CODE_THREAD_ID": "privateID",
+            },
+            clear=True,
+        ):
+            result = runner.invoke(runtime, ["inspect"], obj=self.workspace)
+        self.assertEqual(result.exit_code, 0, result.exception)
+        data = json.loads(result.output)
+        self.assertTrue(data["t3"])
+        self.assertEqual(data["harness"], "codex")
+        self.assertNotIn("privateID", result.output)
+        self.assertNotIn(str(self.root), result.output)
+        result = runner.invoke(
+            setup,
+            ["check", "--role", "implementer", "--harness", "codex"],
+            obj=self.workspace,
+        )
+        self.assertEqual(result.exit_code, 0, result.exception)
+        self.assertEqual(json.loads(result.output)["inventory"], "stale")
+        result = runner.invoke(
+            setup,
+            ["check", "--role", "council", "--harness", "codex"],
+            obj=self.workspace,
+        )
+        self.assertEqual(result.exit_code, 1, result.exception)
+        self.assertIn("council.route_missing", result.output)
+        (self.config / "config.local.json").unlink()
+        result = runner.invoke(setup, ["check"], obj=self.workspace)
+        self.assertEqual(result.exit_code, 1)
+        self.assertIn("runtime.invalid_machine", result.output)
+        self.assertEqual(list(self.root.iterdir()), [self.config])
+
+    def test_hook_examples_and_file_ranges(self):
+        from aos.plugins.runtime.commands import read_files, runtime
+
+        runner = CliRunner()
+        from contextlib import chdir
+
+        with tempfile.TemporaryDirectory() as tmp, chdir(tmp):
+            for harness, last in [("claude", "Stop"), ("codex", "PostCompact")]:
+                result = runner.invoke(runtime, ["hooks", harness], obj=self.workspace)
+                self.assertEqual(result.exit_code, 0, result.exception)
+                events = json.loads(result.output)["hooks"]
+                self.assertEqual(set(events), {"SessionStart", "PreCompact", last})
+                self.assertIn(
+                    f"hook observe {harness} {last}",
+                    events[last][0]["hooks"][0]["command"],
+                )
+            self.assertFalse(list(Path.cwd().iterdir()))
+            Path("a").write_text("alpha\nbeta\ngamma\ndelta\n")
+            Path("b").symlink_to(self.config / "config.json")
+            r = runner.invoke(read_files, ["-C", "0", "a:2-3", "a:/alpha|delta/", "b"])
+            self.assertEqual(r.exit_code, 1)
+            self.assertIn("     2\tbeta", r.output)
+            self.assertIn("alpha\n--\n", r.output)
+            self.assertNotIn("astra", r.output)
+            Path("c").write_text("long line\n" * 1000)
+            r = runner.invoke(read_files, ["--max-chars", "200", "c"])
+            self.assertEqual(r.exit_code, 0, r.exception)
+            self.assertLessEqual(len(r.output), 200)
+            self.assertIn("TRUNCATED|next=c:", r.output)

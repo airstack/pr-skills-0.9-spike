@@ -41,6 +41,15 @@ bundled = (
         "local-supervision",
         "supervision",
         supervision.operations,
+        hooks=(
+            Hook(
+                "work-progress",
+                "*",
+                "project",
+                supervision.project,
+                prefix="supervision/fact/",
+            ),
+        ),
         requires=("watch", "seat", "control"),
     ),
     Plugin(

@@ -58,7 +58,8 @@ def launch(args):
     elif (
         not hook(args)
         and "--operator" not in args
-        and args not in ([], ["--help"], ["-h"])
+        and args
+        and args[-1] not in ("--help", "-h")
     ):
         stop("use an assigned execution or explicit --operator")
     command = [python, "-I", "-B", "-m", "aos", *flags, *args]

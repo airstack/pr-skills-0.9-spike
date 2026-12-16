@@ -51,12 +51,20 @@ class Withdraw(Wire):
     plan: Name
 
 
+class ResolutionReceipt(Wire):
+    comment: Number
+    actor: Name
+    login: Name
+    body: Name
+
+
 class PublicSignoff(Wire):
     owner: Name
     comment: Number
     login: Name
     body: Name
     gate_key: Name | None = None
+    receipts: tuple[ResolutionReceipt, ...] = ()
 
 
 class Publication(Wire):

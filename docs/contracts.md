@@ -14,20 +14,32 @@ alternative, register a second descriptor in [bundle.py](../aos/bundle.py)
 and select its ID in a fresh workspace. Configuration contains no import
 paths. The [registry](../aos/core/registry.py) checks dependencies, operation
 names, event matches and service ownership. The writer pin covers the
-published registry description and a manual writer version. Bump that
-version for behavior changes invisible in the schema. It is not a source
-hash. No pin migration is implemented.
+published registry, writer version and, in an installed runtime, the
+artifact digest. For a compatible change use the operator's
+[upgrade procedure](packaging.md). Each checkout keeps its own launcher.
 
-| Slot | Domain rule to inspect |
+| Slot | Responsibility |
 | --- | --- |
-| [seat](../aos/plugins/seats.py) | Bind by parent role, retire an execution and preserve identity. |
-| [protocol](../aos/plugins/protocol.py) | Keep the latest completion per execution. |
-| [control](../aos/plugins/controls.py) | Check holds and authorize release. |
-| [board](../aos/plugins/orders.py) | Deduplicate by marker or board and comment, then wake a lane. |
-| [inbox](../aos/plugins/inbox.py) | Address a parent or child and track message consumption. |
-| [review](../aos/plugins/rounds.py) | Retain author identities across retirement and check a single independent reader. |
-| [landing](../aos/plugins/landing/rules.py) | Guard a simulated grant and reconcile an uncertain effect. |
-| [watch](../aos/core/watcher/) | Declare the local watcher service. The transport currently lives in core. |
+| [seat](../aos/plugins/seats.py) | Enforce parent roles, reserve routes and fence executions. |
+| [protocol](../aos/plugins/protocol.py) | Record the latest read digest per execution. |
+| [control](../aos/plugins/controls.py) | Apply holds and authorize releases. |
+| [board](../aos/plugins/board/) | Verify posts, track rotation and deliver orders and reports. |
+| [inbox](../aos/plugins/inbox.py) | Route messages and record consumption. |
+| [review](../aos/plugins/rounds/) | Check roster independence, packages and attestations. |
+| [landing](../aos/plugins/landing/) | Gate grants and reconcile uncertain landings. |
+| [watch](../aos/plugins/watch.py) | Fence the shared watcher and scope notifications. |
+| [supervision](../aos/plugins/supervision/) | Track progress, stalled work and supervisor alerts. |
+| [scheduler](../aos/plugins/scheduler/) | Reserve work, track PR evidence and route changes. |
+| [decision](../aos/plugins/decisions/) | Route rulings and escalate overdue requests. |
+| [effect](../aos/plugins/effects.py) | Journal external attempts and outcomes. |
+| [handoff](../aos/plugins/handoff/) | Freeze a subtree and verify its successor. |
+| [thread](../aos/plugins/threads/) | Check settlement risk before landing. |
+| [tag](../aos/plugins/tags/) | Publish and verify PR feedback. |
+| [retention](../aos/plugins/retention/) | Compact closed work without losing independence evidence. |
+| [workspace](../aos/plugins/workspace/) | Coordinate checkout use. |
+| [runtime](../aos/plugins/runtime/) | Choose models and observe harness sessions. |
+| [issue](../aos/plugins/issues/) | Prepare and reconcile issue writes. |
+| [project](../aos/plugins/project/) | Produce project and PR views. |
 
 ## Invoke a rule
 
@@ -105,7 +117,10 @@ A bundled `check` hook may refuse a proposal. A `required` hook may add
 wakes. Match an event exactly or by a namespace such as `review.plan.*`.
 An asynchronous diagnostic consumer reads `aos events read --after CURSOR`
 and tolerates loss. Any action that must survive a crash needs durable
-state. This spike implements required wakes only.
+state. A `project` hook can update only its declared resource prefix.
+The planner rejects its attempt to change other writes or add wakes.
+Projected progress markers commit with the domain change. Later progress
+does not invalidate that domain operation's retry receipt.
 
 ```mermaid
 sequenceDiagram

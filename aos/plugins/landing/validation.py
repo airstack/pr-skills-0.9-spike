@@ -15,6 +15,14 @@ def check_signoff(ctx, p):
     saved = ctx.get(f"signoff/{p.pr}") or {}
     current = {**msgspec.to_builtins(p.signoff), "head": p.head, "plan": p.plan}
     current.pop("gate_key")
+    current.pop("receipts")
+    for receipt in p.signoff.receipts:
+        stored = ctx.get(f"tag/comment/{p.pr}/{receipt.comment}") or {}
+        if stored.get("action") != "finding-ack" or any(
+            stored.get(field) != getattr(receipt, field)
+            for field in ("actor", "login", "body")
+        ):
+            raise Refused("landing.unverified_ack")
     if (
         any(saved.get(k) != v for k, v in current.items())
         or p.signoff.owner != ctx.get(f"landing/pr/{p.pr}")["owner"]

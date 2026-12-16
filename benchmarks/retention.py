@@ -50,7 +50,7 @@ def size(root, db):
     return {
         "resource_bytes": scalar("SELECT sum(length(body)) FROM resource"),
         "receipt_bytes": scalar(
-            "SELECT sum(length(key)+length(refs)+length(result)) FROM receipt"
+            "SELECT sum(length(key)+coalesce(length(refs)+length(result),0)) FROM receipt"
         ),
         "allocated_bytes": scalar("PRAGMA page_count") * scalar("PRAGMA page_size"),
         "free_pages": scalar("PRAGMA freelist_count"),

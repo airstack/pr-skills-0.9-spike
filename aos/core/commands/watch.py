@@ -43,6 +43,13 @@ def watch(workspace, scope, timeout):
                 )
             return
         timeout = min(timeout, cfg.timeout)
+        click.echo(
+            f"Experimental watch armed for up to {timeout:g}s. On timeout check "
+            "the inbox, board and PRs. Run aos service watcher status for diagnostics "
+            "or aos watch-mode manual to opt out.",
+            err=True,
+        )
+
     client.background_wait(
         workspace.root, scope, timeout, msgspec.to_builtins(workspace.receiver)
     )

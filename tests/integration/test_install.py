@@ -67,6 +67,9 @@ class Distribution(unittest.TestCase):
         self.assertEqual(json.loads(package("verify", linked))["pin"], pin)
         package("prepare", linked)
         self.assertEqual(list(cache.iterdir()), [cache / pin])
+        self.assertIn("Example", run(linked, launcher, "board", "show", "--help"))
+        run(linked, launcher, "board", "show", "--repo", "--help", code=2)
+        self.assertFalse((repo / ".git/aos").exists())
         gh = base / "gh"
         gh.write_text("""#!/bin/sh
 case "$*" in

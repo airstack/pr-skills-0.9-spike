@@ -1,4 +1,4 @@
-# Delivery supervision
+# Delivery and progress supervision
 
 The watcher checks unacknowledged work every five seconds. An independent
 switch reads the same obligations directly from state, even when the watcher
@@ -63,6 +63,70 @@ when it resumes. Pending work remains intact. A hold created and released
 between two ticks is invisible to the timer. An ordinary delivery handled
 within its grace period needs no extra timer write.
 
-The switch detects delivery delays. A seat that acknowledged its wake and
-then stalled needs separate supervision. No command here sends messages
-through a harness, starts a replacement seat or grants permission to act.
+## When work stops after a wake
+
+Stall timers measure runnable work even after a seat acknowledges every
+delivery. Each seat starts with a 30-minute interval. A director, queue
+root or operator can choose a different interval (5 to 1440 minutes) and
+enable a fleet quiet alert.
+
+```sh
+aos --repo-root . --operator quiet on --minutes 15
+aos --repo-root . --operator quiet status
+aos --repo-root . --operator quiet off
+```
+
+The worker starts a timer on the first tick with runnable work. After one
+interval it alerts the closest active supervisor with `supervision.stall`.
+An owner in a lane reaches its coordinator after one interval, the director
+after two and the independent switch (`stalled-root`) after three.
+At the final supervisor, reminders back off to at most one per day.
+The switch checks existing timers even when the worker has stopped.
+
+A bundled projection marks real progress in the same transaction as a
+changed PR head, review result, decision transition, completed work effect,
+board read or assignment release. The first observed head is a baseline.
+Polling, delivery receipts, heartbeats and alerts never reset a work clock.
+Progress by a different seat can reset the fleet quiet clock while an
+individual stall continues.
+
+| Current work | Whose timer runs |
+| --- | --- |
+| Unread board order or open external effect | Responsible seat |
+| Reserved assignment | Dispatching supervisor |
+| Open, dispatched assignment | Owner, or active implementer while building |
+| Pending ruling with a current receiver | Ruler until the deadline, then requester |
+| Active review of the same head | Pending readers, or owner if a reader vanished |
+| Completed review or queued landing with pending CI | Nobody for that PR while the observation is fresh (under 120 seconds) |
+| Eligible queued landing | Landing root if the queue has no current grant |
+| Current landing grant | Merger, or root if the grant is uncertain or expired |
+
+A seat may have more than one reason to run. Idle seats do not accrue
+time. Observed pauses, freezes and manual mode suspend the applicable
+timers. Work that resumes gets a fresh interval. Activity outside AOS,
+such as an uncommitted edit, is invisible.
+
+With quiet alerts enabled, an interval with runnable work and no progress
+raises `supervision.quiet` for the director or queue root. A simultaneous
+stall to that root covers both alerts. Reminders double their delay up to
+one day. Turning quiet alerts off restores the default individual interval.
+
+`quiet status` and `supervision.health` report `runnable`, `deferred`,
+`stalled`, `operator_stalls`, up to 16 `stalls`, `quiet_minutes` and
+`quiet_due`. A quiet alert remains due until progress or an idle period.
+Alerts grant no authority to mutate work or replace a receiver.
+
+## Record an external dependency
+
+A bound seat can defer its own stall timer for 1 to 1440 minutes while
+waiting on `approval`, a `dependency` or an `external` action. Reuse the
+same request on retries. Only one wait may be active per execution.
+
+```sh
+aos --repo-root . --as owner run-1 call supervision.defer '{"request":"approval-42","reason":"approval","minutes":30}'
+aos --repo-root . --as owner run-1 call supervision.resume '{"request":"approval-42"}'
+```
+
+Expiry, verified progress or replacement of that execution also ends the
+deferral. This wait never acknowledges or suppresses deliveries. Keep the
+ordinary watch armed. A late delivery still escalates after 120 seconds.

@@ -9,6 +9,7 @@ from typing import get_args
 import msgspec
 
 from aos.core.api import Name, Refused, encode
+from aos.core.local_config import primary
 from aos.core.registry import digest
 
 from .contracts import Limits, Policy, Role
@@ -48,13 +49,18 @@ def role_key(name):
 
 
 def read(root, name):
-    directory = (
-        root.parent.parent / ".aos-pr-skills" / "config"
-        if root.parent.name == ".git"
-        else root / "config"
-    )
     try:
-        with (directory / name).open("rb") as source:
+        home = root.parent
+        directory = (
+            primary(home) / ".aos-pr-skills" / "config"
+            if home.name == ".git"
+            or (root.name == "aos" and (home / "pr-skills-primary").exists())
+            else root / "config"
+        )
+        file = directory / name
+        if file.is_symlink() or not file.is_file():
+            raise ValueError
+        with file.open("rb") as source:
             raw = source.read(1_048_577)
         if len(raw) <= 1_048_576:
             data = msgspec.json.decode(raw, type=dict)
@@ -223,9 +229,13 @@ def _routes(machine, catalog, aliases, proxy, via, harness):
 
 
 def resolve(root, name, harness=None):
+    return compile_policy(
+        read(root, "config.json"), read(root, "config.local.json"), name, harness
+    )
+
+
+def compile_policy(policy, machine, name, harness=None):
     role = role_key(name)
-    policy = read(root, "config.json")
-    machine = read(root, "config.local.json")
     try:
         entry = _entry(policy, role)
         if not isinstance(entry["models"], list) or not entry["models"]:

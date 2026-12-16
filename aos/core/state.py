@@ -4,6 +4,8 @@ from contextlib import contextmanager
 from time import monotonic, time_ns
 from uuid import uuid4
 
+import msgspec
+
 from .api import Refused, encode
 
 
@@ -28,6 +30,7 @@ class State:
                 key TEXT PRIMARY KEY, rev INTEGER NOT NULL, body BLOB) WITHOUT ROWID;
             CREATE TABLE IF NOT EXISTS receipt(
                 key BLOB PRIMARY KEY, rev INTEGER, refs BLOB, result BLOB) WITHOUT ROWID;
+            CREATE INDEX IF NOT EXISTS current_receipt ON receipt(rev) WHERE refs IS NOT NULL;
         """)
         if not db.execute(
             "SELECT 1 FROM sqlite_master WHERE name='delivery_version'"
@@ -62,6 +65,15 @@ class State:
 
     def read(self, key):
         return read_resource(self.db, key)
+
+    def keys(self, prefix, after, limit):
+        return [
+            key
+            for (key,) in self.db.execute(
+                "SELECT key FROM resource WHERE key>? AND key<? AND body IS NOT NULL ORDER BY key LIMIT ?",
+                (after or prefix, prefix[:-1] + "0", limit),
+            )
+        ]
 
     def scan(self, prefix):
         return self.db.execute(
@@ -124,7 +136,18 @@ class State:
                 raise TimeoutError
             yield db
 
-    def commit(self, ctx, key, result, signals, deadline):
+    def superseded(self, ctx):
+        """Plan receipt disposal on the same snapshot as the resource updates."""
+        revisions = {ctx.seen[k] for k in ctx.changes} - {0}
+        for rev in revisions:
+            for key, refs in self.db.execute(
+                "SELECT key,refs FROM receipt WHERE rev=? AND refs IS NOT NULL", (rev,)
+            ):
+                # Derived markers may share a revision without invalidating a result.
+                if any(k in ctx.changes for k in msgspec.json.decode(refs)):
+                    yield (key,)
+
+    def commit(self, ctx, key, result, signals, deadline, *, superseded=()):
         with self.writing(deadline) as db:
             if (
                 ctx.delivery_version is not None
@@ -180,10 +203,19 @@ class State:
                 db.execute(
                     "INSERT INTO pending VALUES(?,?,?)", (token.bytes, fact, scope)
                 )
+            if superseded:
+                db.executemany(
+                    "UPDATE receipt SET refs=NULL,result=NULL WHERE key=?", superseded
+                )
             if key is not None:
                 db.execute(
                     "INSERT INTO receipt VALUES(?,?,?,?)",
-                    (bytes.fromhex(key), rev, encode(sorted(ctx.changes)), result),
+                    (
+                        bytes.fromhex(key),
+                        rev,
+                        encode(sorted(ctx.changes.keys() - ctx.derived)),
+                        result,
+                    ),
                 )
             if (
                 ctx.valid_until_ms is not None

@@ -22,6 +22,11 @@ def report(health, status, *, managed, enabled):
         hints.append(
             "Check the listed scopes and supervisor receivers. Reconcile before replacing a seat."
         )
+    if active and health["operator_stalls"]:
+        alerts.append("stalled-root")
+        hints.append(
+            "Inspect stalled assignments, decisions and effects. Confirm the seat is still runnable before intervention."
+        )
     if active and (health["roots"] or health["pending"] or health["generation"]):
         if not running:
             alerts.append("watcher-unavailable")
