@@ -1,7 +1,6 @@
 """Causality for one process. Context never participates in authorization."""
 
 from contextvars import ContextVar
-from dataclasses import dataclass
 from functools import wraps
 from time import monotonic_ns, time_ns
 from uuid import uuid4
@@ -9,15 +8,8 @@ from uuid import uuid4
 import click
 import msgspec
 
+from .api import Cause, Refused
 from .history import NIL, History
-
-
-@dataclass(frozen=True)
-class Cause:
-    root: str
-    parent: str
-    depth: int
-
 
 cause = ContextVar("aos_cause", default=None)
 
@@ -34,6 +26,9 @@ def attach(group, prefix=()):
             "schema",
             "setup",
             "migration",
+            "skills",
+            "report",
+            "session",
             "runtime",
             "read-files",
         }:
@@ -51,7 +46,7 @@ def instrument(callback, name):
         workspace = ctx.find_root().obj
         if not getattr(workspace, "history", False):
             return callback(*args, **kwargs)
-        root = str(uuid4())
+        root = uuid4()
         token = cause.set(Cause(root, root, 1))
         start = monotonic_ns()
         stamp = time_ns() // 1_000_000
@@ -60,16 +55,31 @@ def instrument(callback, name):
             value = callback(*args, **kwargs)
             status = 0
             return value
+        except Refused:
+            status = 1
+            raise
         except (click.ClickException, click.exceptions.Exit) as exc:
             status = exc.exit_code
             raise
         finally:
             cause.reset(token)
             record(
-                workspace, root, name, stamp, status, (monotonic_ns() - start) // 1000
+                workspace,
+                str(root),
+                name,
+                stamp,
+                status,
+                (monotonic_ns() - start) // 1000,
             )
 
     return invoke
+
+
+def arming(workspace):
+    """An exec replaces the instrumented process before its finally block."""
+    parent = cause.get()
+    if parent:
+        record(workspace, str(parent.root), "watch", time_ns() // 1_000_000, None, 0)
 
 
 def record(workspace, root, name, stamp, status, elapsed):
@@ -117,9 +127,11 @@ def record(workspace, root, name, stamp, status, elapsed):
                     id=str(uuid4()),
                     depth=1,
                     parent=root,
-                    type="cli.completed",
+                    type="cli.completed" if status is not None else "watch.requested",
                     at_ms=time_ns() // 1_000_000,
-                    data={"op": name, "code": status, "elapsed_us": elapsed},
+                    data={"op": name, "code": status, "elapsed_us": elapsed}
+                    if status is not None
+                    else {"op": name},
                 ),
             ]
         )

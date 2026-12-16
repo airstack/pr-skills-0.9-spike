@@ -3,6 +3,7 @@
 from typing import Literal
 
 from aos.core.api import Name, Operation, Refused, Wire
+from aos.core.identity import active_seats
 from aos.core.types import Number
 
 
@@ -56,12 +57,9 @@ def notify(ctx, p, reason, key):
     if not ctx.production:
         ctx.notify("fleet", reason, key)
         return
-    for seat, row in ctx.scan("seat/").items():
-        if (
-            not row["active"]
-            or (p.seat and row["seat"] != p.seat)
-            or (p.lane and row.get("lane") != p.lane)
-        ):
+    for row in active_seats(ctx):
+        seat = "seat/" + row["seat"]
+        if (p.seat and row["seat"] != p.seat) or (p.lane and row.get("lane") != p.lane):
             continue
         if p.pr or p.issue:
             scope = f"pr/{p.pr}" if p.pr else f"issue/{p.issue}"

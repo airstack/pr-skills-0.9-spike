@@ -185,9 +185,17 @@ An edit requires a new approval.
 ## Conservative limits
 
 - The reader refuses partial GitHub responses. Classification supports
-  up to 3,000 files. Landing requires complete single pages of comments,
-  reviews, review threads, commits, linked issues and check contexts,
-  with at most 100 entries in each.
+  up to 3,000 files. Landing reads comments, reviews, review threads,
+  commits, closing issues and check contexts in parallel pages of 100.
+  Each list may contain up to 1,000 entries. Assignment limits still apply
+  to the exact set of linked issues.
+- A one-page PR takes one GraphQL query. For longer reads the adapter
+  repeats every page in reverse order and compares its full contents,
+  including IDs, timestamps, check results and comment bodies. A changed
+  head, base, page, duplicate node, short read or inconsistent cursor
+  stops publication. Both passes share 30 seconds and each may read up
+  to 16 MiB of encoded repository data. Pagination never renews the
+  sixty-second grant. A slow or changing PR requires fresh verification.
 - Landing requires the current default branch tip as merge base, a clean
   merge state and successful head checks. The adapter never starts CI,
   rebases, updates a branch or waives missing checks. Manual CI waits

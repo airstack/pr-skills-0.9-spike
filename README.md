@@ -1,11 +1,21 @@
 # AOS 0.9 implementation
 
 This repository is the development home of the AOS runtime for pr-skills
-0.9.0. The [implementation plan](docs/implementation.md) tracks the work
-to integrate this code into the upstream distribution. The default workspace runs offline. The [managed repository mode](docs/managed.md)
+0.9.0. The [integration checklist](docs/implementation.md) separates runtime evidence from the work remaining in the upstream distribution. The default workspace runs offline. The [managed repository mode](docs/managed.md)
 can read GitHub and includes explicit publication commands. It is under
 development. Use disposable checkouts for testing. Captured commands are
 never executed.
+
+## Find a subsystem
+
+| Task | Guides |
+| --- | --- |
+| Understand the system | [Architecture](ARCHITECTURE.md), [contracts](docs/contracts.md), [command coverage](docs/parity.md) |
+| Install in a disposable checkout | [Package](docs/packaging.md), [enroll](docs/managed.md), [rehearse a migration](docs/migration.md) |
+| Coordinate work | [Commands](docs/commands.md), [seats and mail](docs/seats.md), [scheduler](docs/scheduler.md), [supervision](docs/supervision.md) |
+| Check a change | [Issues](docs/issues.md), [PR evidence](docs/project.md), [review and landing](docs/review.md), [workspaces](docs/workspace.md) |
+| Communicate with GitHub | [Board](docs/board.md), [tags](docs/tags.md) |
+| Operate and measure | [Runtime](docs/runtime.md), [retention](docs/retention.md), [history](docs/history.md), [reports](docs/reports.md), [telemetry](docs/telemetry.md) |
 
 ## Start here
 
@@ -28,7 +38,7 @@ flowchart TD
     DB --> Watcher[Shared watcher]
     Watcher -->|Scoped hint| Client[Waiting CLI]
     Client -->|Read or act| CLI
-    Client -->|Acknowledge delivery| DB
+    Client -->|Acknowledge delivery| API
 ```
 
 ### Follow a directive
@@ -187,6 +197,7 @@ in a new process with a clean environment. Neither test contacts GitHub.
 | [aos/cli.py](aos/cli.py) | Parse commands and connect plugins to the store. |
 | [tests/unit](tests/unit/) | Pure rules in memory. No sleeps, subprocesses, files or network. |
 | [tests/integration](tests/integration/) | Exercise boundaries with real SQLite in temporary workspaces and a shared offline fixture. |
+| [tests/installation](tests/installation/) | Build and exercise the launcher from a separate checkout. |
 
 ## Adding commands
 
@@ -194,24 +205,25 @@ Use Click for argument parsing, validation and plain-text help. Place each
 command in its own module under [core/commands](aos/core/commands/) or the
 owning plugin's [commands](aos/plugins/capture/commands/) directory. Keep the
 domain work in library functions. Export the command from its package and
-mount the package in [cli.py](aos/cli.py). Use the first docstring line for
+register its exported names in [routes.py](aos/routes.py). Use the first docstring line for
 the command list. Explain inputs, results and retries on the detailed page
 and include a runnable example. Help must work before opening any store.
 Use `uv run aos COMMAND --help` or `python -m aos` in the synced environment.
 
 ## Test strategy
 
-Run the two suites independently with the same commands as CI.
+Run the three suites independently with the same commands as CI.
 
 ```sh
 uv run --frozen python -m unittest discover -s tests/unit -t . -v
 uv run --frozen python -m unittest discover -s tests/integration -t . -v
+uv run --frozen python -m unittest discover -s tests/installation -t . -v
 ```
 
 Keep the default loop under one second for unit tests and ten seconds for
 integration tests on a warm checkout. These are development targets. CI
 reports elapsed time per suite. Keep load probes and long experiments
-outside both suites.
+outside all three suites.
 
 Keep a fast, deterministic example for each behavior that guides development.
 Add a regression when a design bug is easy to reintroduce. Defer exhaustive

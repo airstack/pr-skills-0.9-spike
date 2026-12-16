@@ -18,6 +18,10 @@ aos --repo-root . --operator pr sweep --lane deploy --limit 10
 Operators and supervisors can inspect these views. An owner can inspect
 its assigned PR. Check `fresh`, `age_ms` and `generation`. An uninitialized
 source has a null open count. A snapshot older than 120 seconds is stale.
+An incomplete inventory or an individual PR gap sets `incomplete`.
+Check `gap_count` for the number of PR gaps. An individual PR can still
+be fresh when another PR failed. Never assume a missing PR closed on
+the strength of an incomplete sweep.
 Refresh explicitly with [scheduler sync](scheduler.md) when needed.
 For another sweep page pass the returned `--after` and `--generation` with
 the original filter. A generation mismatch requires restarting the sweep.

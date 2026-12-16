@@ -93,11 +93,17 @@ The reader, switch and schema commands do not record themselves. An interrupted
 command or a process replaced by the idle watch client can lack its completion
 record. Use the operation trace and current state to investigate missing outcomes.
 
-The flag affects this invocation. Read-only inspection, setup, telemetry
-and history queries skip command tracing. The detached watcher starts
-with a separate minimal environment. Its internal maintenance cycles
-do not write CLI traces. A waiting process replaces itself with the
-small socket client and has no command completion trace.
+Use `--history` for a single command or export `AOS_HISTORY=yes` for a
+shell. In managed mode set `AOS_HISTORY="yes"` in the primary checkout's
+`.aos-pr-skills/config/pr-skills.local.env` to enable local recording
+across processes. This file overrides `pr-skills.env`. An exported
+`AOS_HISTORY=no` overrides file defaults for that CLI. The detached
+watcher reads the files at startup. Restart it to change recording.
+It logs changes and failures and skips routine unchanged observations.
+
+Inspection and distribution tools skip command tracing. When a waiting
+process replaces itself with the small socket client, it records
+`watch.requested`. That event proves neither receipt nor a model turn.
 
 ## Summarize command activity
 

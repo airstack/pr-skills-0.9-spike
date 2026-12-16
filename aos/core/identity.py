@@ -115,3 +115,19 @@ def check_scope(ctx, caller, scope):
         if lane and scope == "lane/" + lane:
             return
     raise Refused("scope_denied")
+
+
+def active_seats(ctx, *, require_active_chain=False):
+    """Include active descendants of a temporarily disabled supervisor."""
+    seen = set()
+    todo = list(ctx.get("fleet/roots") or ())
+    while todo:
+        sid = todo.pop()
+        if sid in seen:
+            continue
+        seen.add(sid)
+        row = ctx.get("seat/" + sid) or {}
+        if row.get("active"):
+            yield row
+        if row.get("active") or not require_active_chain:
+            todo.extend(ctx.get("children/" + sid) or ())

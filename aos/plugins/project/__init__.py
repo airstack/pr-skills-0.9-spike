@@ -6,6 +6,7 @@ from typing import Annotated
 import msgspec
 
 from aos.core.api import Name, Operation, Refused, Rev, Wire
+from aos.core.identity import active_seats
 from aos.core.types import Head, Number
 from aos.plugins.scheduler import readers
 from aos.plugins.scheduler.contracts import Branch, PullRequest, Signals
@@ -175,7 +176,7 @@ def sweep(ctx, p):
 
 def summary(ctx, p):
     source = ctx.get("scheduler/source")
-    seats = [r for r in ctx.scan("seat/").values() if r["active"]]
+    seats = list(active_seats(ctx))
     work = [a for a in ctx.scan("assignment/").values() if a["phase"] != "released"]
     lease = ctx.get("landing/lease") or {}
     landing = Counter(

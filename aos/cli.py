@@ -11,6 +11,7 @@ from .core.api import Caller, Refused
 from .core.context import Workspace
 from .core.enrollment import inspect, location
 from .core.identity import OPERATOR
+from .core.local_config import diagnostics
 from .plugins import decode
 from .plugins.board.repository import lookup
 from .routes import Routes
@@ -108,12 +109,19 @@ def cli(ctx, workspace, history, actor, repo_root, operator):
             "fleet",
             "host",
             "setup",
+            "schema",
+            "read-files",
             "runtime",
             "migration",
+            "skills",
+            "report",
+            "session",
         }:
             config = root / "plugins.json"
             selected = registry(config.read_bytes() if config.exists() else None)
             repo, node = inspect(root, selected.pin)
+            if "AOS_HISTORY" not in os.environ:
+                history = history or diagnostics(root)
     except (Refused, OSError, ValueError, sqlite3.Error):
         if hook:
             ctx.exit(0)

@@ -5,11 +5,12 @@ from typing import Annotated
 import msgspec
 
 from aos.core.api import Name, Operation, Wire
+from aos.core.identity import active_seats
 
 from .defer import exclude
 from .facts import FACT
 from .timers import CAP_MS, target
-from .work import live, runnable
+from .work import runnable
 
 POLICY = "supervision/quiet-policy"
 TIMERS = "supervision/runtime/"
@@ -72,7 +73,7 @@ def notify(ctx, key, recipient, reason):
 
 
 def runtime(ctx, write):
-    seats = live(ctx)
+    seats = {row["seat"]: row for row in active_seats(ctx, require_active_chain=True)}
     active = runnable(ctx, seats)
     deferred = exclude(ctx, seats, active, write)
     minutes = ctx.get(POLICY)

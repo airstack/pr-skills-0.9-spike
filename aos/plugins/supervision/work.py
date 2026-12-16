@@ -7,20 +7,6 @@ from .facts import FACT
 from .timers import target
 
 
-def live(ctx):
-    seats = {}
-    todo = list(ctx.get("fleet/roots") or ())
-    while todo:
-        sid = todo.pop()
-        if sid in seats:
-            continue
-        seat = ctx.get("seat/" + sid) or {}
-        if seat.get("active"):
-            seats[sid] = seat
-            todo.extend(ctx.get("children/" + sid) or ())
-    return seats
-
-
 def decisions(ctx, seats, work, blocked):
     for did in {key for sid in seats for key in ctx.get("decisions/open/" + sid) or {}}:
         item = ctx.get("decision/" + did) or {}

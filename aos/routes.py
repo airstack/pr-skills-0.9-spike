@@ -22,6 +22,7 @@ BUNDLES = (
         "seat control inbox effect decision handoff protocol retention",
     ),
     ("plugins.capture.commands", "commands", "inspect import"),
+    ("plugins.distribution.commands", "commands", "report session skills"),
     ("plugins.issues.commands", "commands", "issue"),
     ("plugins.project.commands", "commands", "pr project"),
     ("plugins.runtime.commands", "commands", "hook models read-files runtime setup"),

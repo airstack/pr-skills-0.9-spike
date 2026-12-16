@@ -1,48 +1,58 @@
-# Path to pr-skills 0.9.0
+# Integration checklist
 
-Develop the runtime here and carry the same Python packages, command
-layout and fast suites into pr-skills. Keep one implementation of each
-domain rule. When integration begins, record the source commit and move
-ongoing development to the upstream tree. Keep private captures, local
-workspaces and benchmark outputs out of the distribution.
+Develop and test the runtime here. Carry the same packages and suites
+into pr-skills at an identified commit, then continue development in one
+tree. Exclude private captures, lab workspaces and benchmark outputs from
+the published package. The [design](https://github.com/airstack/pr-skills/tree/13ab13e2c636c630a0f5d64bf97a2a56a9c24fab/docs/specs/2026-12-15-aos-architecture)
+targets one Linux machine and a GitHub coordination board.
 
-The [architecture draft](https://github.com/airstack/pr-skills/tree/13ab13e2c636c630a0f5d32bf97a2a56a9c24fab/docs/specs/2026-12-15-aos-architecture)
-describes the intended single-machine release. Compare behavior with
-the last 0.8.x patch adopted by the consumer. The current baseline is
-0.8.5. Keep GitHub as the coordination board. Defer remote execution,
-independent fleet coordination and third-party plugin loading.
+## Evidence available here
 
-## What the code proves today
+| Boundary | Reproducible check |
+| --- | --- |
+| Rule ownership and wire formats | [Architecture](../ARCHITECTURE.md), [command coverage](parity.md), `aos schema` and [cross-provider authority tests](../tests/integration/test_authority.py) |
+| Wake on local work and observed GitHub changes | [Watcher tests](../tests/integration/test_watcher.py), [supervision tests](../tests/integration/test_supervision.py) and [scheduler tests](../tests/integration/test_scheduler.py) |
+| Publication and landing | [Lost replies](../tests/integration/test_publication.py), [long evidence reads](../tests/integration/test_landing_pages.py) and [landing checks](../tests/integration/test_review_landing.py) with offline adapters |
+| Diagnostics and attribution | [Optional history](history.md), [telemetry adapter](telemetry.md) and [offline captures](../README.md#replay-the-public-capture) |
+| Package and writer compatibility | [Installed launcher](../tests/installation/test_install.py) and [stopped-fleet transition](migration.md) from v0.8.5 |
 
-| Boundary | Evidence | Still to prove |
-| --- | --- | --- |
-| Bundled rules | [API scenarios](../tests/integration/test_authority.py) cover role checks, planner output validation, review identity, grant recovery and repair previews. | Bind callers to actual harness executions, enforce complete domain policy and reconcile external effects. |
-| Waits | The same scenarios arm two coordinators and an owner before posting four local directives and recording one unchanged-head verdict. [Process tests](../tests/integration/test_watcher.py) cover restart and redelivery. | Verify GitHub observations, the default seat-scoped command, fallback with watch disabled and actual harness wakeups. |
-| Storage | One transaction writes resources and required wakes. [History tests](../tests/integration/test_history.py) exercise disposable diagnostics. | Inject crashes at commit boundaries, prune closed subjects safely and migrate existing queues and active controls. |
-| Client contract | [Pipe fixture](../tests/integration/test_rpc.py) retries across clean process starts. | Exercise the complete operation set with filesystem isolation. Verify compatibility with installed commands and stale worktrees. |
+Beyond the three CI suites, run these from the runtime root on Linux.
+The boundary probe needs bubblewrap and user namespaces. The rehearsal
+needs a local pr-skills clone containing the v0.8.5 tag. Both use private
+temporary fixtures.
 
-## Integration order
+```sh
+.venv/bin/python scripts/check-boundary.py
+.venv/bin/python scripts/rehearse.py --upstream ../pr-skills
+.venv/bin/python -m benchmarks.operations
+.venv/bin/python -m benchmarks.retention
+.venv/bin/python -m benchmarks.scale
+.venv/bin/python -m benchmarks.waits
+```
 
-1. **Complete one production path first.** Follow a director directive
-   through authorized GitHub publication, destination verification,
-   local acceptance, coordinator wake and domain acknowledgment. Include
-   a lost reply and a board rotation. Reuse the existing board operation
-   and durable wake. Keep GitHub calls outside the state writer lock.
-2. **Extend by capability.** Use the upstream
-   [parity map](https://github.com/airstack/pr-skills/blob/13ab13e2c636c630a0f5d32bf97a2a56a9c24fab/docs/specs/2026-12-15-aos-architecture/parity.md)
-   to assign each rule, script and store to an owner. Check changes since
-   the map against 0.8.5. Group existing tests by the behavior protected.
-   Keep, retarget or replace each group with evidence for the decision.
-   Record a reason before dropping a behavior.
-3. **Rehearse one cutover.** Exercise a paused fleet with pending work,
-   older linked checkouts, interrupted writes and rollback. Verify that
-   every old writer either reaches the new authority or stops before
-   external effects. Confirm the same outcomes with diagnostics disabled.
-4. **Qualify the upstream package.** Run the release gates on the
-   installed artifact, including startup, memory, writer latency, disk
-   growth and harness recovery. Record remaining limitations before
-   enabling any live consumer.
+The scale probe alternates between two fleets of 100 active seats. One
+also contains 10,000 retired seats after compaction. It checks the active
+count on each status read and reports 1,000 timings per fleet after warmup.
+Use the write p95 to assess the 10% growth target. Check the allocated
+file sizes too. Execution fences and compact retry records still consume
+space. The waits probe measures a local burst on a shared scope. It does
+not measure time to a model turn or end-to-end forge latency.
 
-Use the [current contracts](contracts.md) to distinguish implemented
-operations from design examples. A green offline suite alone leaves the
-release gates open.
+## Before a consumer cutover
+
+1. Port the skill call sites and distribution together. Compare the
+   [command map](parity.md) with the adopted patch and any local overrides.
+   Run real installed update, reporting and analysis tools. Verify older
+   linked worktrees refuse before every external write.
+2. Compare a stopped copy of the intended fleet with [migration limits](migration.md).
+   Resolve unsupported state explicitly. Rehearse with the same checkout
+   layout and account permissions. Keep the old fleet paused through validation.
+3. Repeat performance probes on representative hardware with concurrent
+   commands, a slow forge and unavailable diagnostics. Include cold launch,
+   file growth, peak sidecar space and the per-client memory cost.
+4. With owner approval, qualify real GitHub responses, T3 settlement during
+   a wait, termination during a merge and background delivery in each
+   supported harness. Check both Claude and Codex attribution. A captured
+   call or a candidate signal alone cannot prove that an agent woke.
+5. Keep unified watch opt-in. Verify timeout, manual opt-out and the
+   independent switch before removing any temporary operating instructions.

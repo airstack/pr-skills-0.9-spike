@@ -8,6 +8,7 @@ from .plugins import decode
 
 
 def sources(root, generation):
+    from .core.local_config import diagnostics
     from .core.watcher.config import settings
     from .core.watcher.sources import Sources
     from .plugins.board.github import GitHub
@@ -17,9 +18,11 @@ def sources(root, generation):
     from .plugins.scheduler.github import synchronize
     from .sdk import connect
 
+    history = diagnostics(root)
+
     def fenced(fn):
         def invoke():
-            with connect(root) as authority:
+            with connect(root, history=history) as authority:
                 authority.service_generation = generation
                 return fn(authority)
 

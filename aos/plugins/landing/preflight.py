@@ -6,29 +6,7 @@ from aos.core.api import Refused
 from aos.core.registry import digest
 from aos.plugins.rounds.github import ENV, _file
 
-from . import gates, resolutions
-
-QUERY = """
-query Landing($org:String!, $repo:String!, $pr:Int!) {
-  repository(owner:$org, name:$repo) {
-    nameWithOwner defaultBranchRef {name}
-    pullRequest(number:$pr) {
-      number state isDraft headRefOid baseRefOid baseRefName mergeable mergeStateStatus
-      reviewDecision body autoMergeRequest {enabledAt}
-      closingIssuesReferences(first:100) {totalCount nodes {number state repository {nameWithOwner}}}
-      comments(first:100) {totalCount nodes {url body createdAt updatedAt author {login}}}
-      reviews(first:100) {totalCount nodes {url body submittedAt updatedAt author {login}}}
-      reviewThreads(first:100) {totalCount nodes {isResolved}}
-      commits(first:100) {totalCount nodes {commit {oid message}}}
-      last:commits(last:1) { nodes { commit {
-        oid statusCheckRollup {state contexts(first:100) {
-          totalCount nodes {__typename ... on CheckRun {status conclusion} ... on StatusContext {state}}
-        }}
-      }}}
-    }
-  }
-}
-"""
+from . import gates, pagination, resolutions
 
 CLOSE = re.compile(
     r"\b(?:close[sd]?|fix(?:es|ed)?|resolve[sd]?):?\s*(?:([\w.-]+/[\w.-]+|https?://github\.com/[\w.-]+/[\w.-]+/issues/))?(?:#|(?<=/))(\d+)\b",
@@ -67,6 +45,8 @@ def closing(row, repo, expected):
         if (
             issue["repository"]["nameWithOwner"].lower() != repo
             or issue["state"] != "OPEN"
+            or type(issue["number"]) is not int
+            or issue["number"] in linked
         ):
             raise Refused("landing.wrong_closing_target")
         linked.add(issue["number"])
@@ -192,22 +172,11 @@ def policy(forge, base):
 
 
 def inspect(forge, pr, head, plan, evidence, *, details=None):
-    org, repo = forge.repo.split("/")
     try:
         cfg = policy(forge, evidence.base)
-        result = forge.api(
-            "graphql",
-            {"query": QUERY, "variables": {"org": org, "repo": repo, "pr": pr}},
-        )
-        if result.get("errors"):
-            raise Refused("landing.partial_github_read")
-        remote = result["data"]["repository"]
-        row = remote["pullRequest"]
-        branch = remote["defaultBranchRef"]["name"]
+        branch, row = pagination.read(forge, pr, head)
         if (
-            remote["nameWithOwner"].lower() != forge.repo
-            or row["number"] != pr
-            or row["state"] != "OPEN"
+            row["state"] != "OPEN"
             or row["isDraft"] is not False
             or row["headRefOid"] != head
         ):

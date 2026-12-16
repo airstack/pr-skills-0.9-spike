@@ -5,7 +5,7 @@ from typing import Annotated, Literal
 import msgspec
 
 from aos.core.api import Name, Operation, Refused, Wire
-from aos.core.identity import ancestors
+from aos.core.identity import active_seats, ancestors
 from aos.core.registry import digest
 
 Selector = Annotated[
@@ -234,9 +234,7 @@ def send(ctx, p):
         recipients = [candidate["seat"]]
     else:
         recipients = [
-            r["seat"]
-            for r in ctx.scan("seat/").values()
-            if r["active"] and target in selectors(ctx, r["seat"])
+            r["seat"] for r in active_seats(ctx) if target in selectors(ctx, r["seat"])
         ]
     if not recipients and not p.key:
         raise Refused("inbox.empty_audience")

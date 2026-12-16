@@ -57,3 +57,21 @@ The apply step checks the service lock, fleet pause, exact revision and
 delivery generation together. A stale preview needs a fresh inspection.
 The authority retains the epoch, grants no new permissions and leaves the
 pause in force. A storage format change requires a separate migration.
+
+## Skill-owned tools
+
+The runtime leaves transcript analysis, private report generation and the
+skill updater with their respective skills. The [adapter](../aos/plugins/distribution/)
+requires an operator in a checkout with a v0.9.x skill lock. It checks the
+selected file against its unique Git blob entry and rejects mismatches.
+Arguments after `--` belong to the tool. Its exit status passes through.
+
+```sh
+.aos-pr-skills/aos --operator session doc-reads -- --help
+.aos-pr-skills/aos --operator report -- --help
+.aos-pr-skills/aos --operator skills update -- check
+```
+
+The standalone runtime package lacks the matched skill distribution.
+[Adapter tests](../tests/integration/test_distribution.py) provide a temporary
+bundle. The upstream port must run the real tools against the installed lock.

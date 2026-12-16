@@ -82,6 +82,11 @@ print(json.dumps(dict(aos=1, op="protocol.current", v=1,
 - `aos` versions the envelope. `v` versions the selected payload. Decode
   the envelope first, then validate the payload using the registered
   msgspec type. Requests are limited to 64 KiB.
+- An optional `cause` carries `root` and `parent` UUIDs and a `depth`
+  from 1 through 8. The IDs coincide exactly at depth 1. These fields
+  describe trace ancestry and confer no permission or retry identity.
+  The [isolated client probe](../scripts/check-boundary.py) exercises
+  causality, a version refusal, scope checks and wait retries over pipes.
 - The caller must match the process binding. Core derives the role and
   checks active ancestors. The trusted local operator can select any
   caller. A network transport would need authentication.

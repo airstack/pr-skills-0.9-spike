@@ -63,9 +63,10 @@ class Authority:
                 raise Refused("request_too_large")
             request = request_decoder.decode(raw)
             if request.cause:
-                origin = request.cause
-                if (origin.depth == 1) != (origin.root == origin.parent):
+                candidate = request.cause
+                if (candidate.depth == 1) != (candidate.root == candidate.parent):
                     raise Refused("invalid_cause")
+                origin = candidate
             if request.aos != 1:
                 raise Refused("unsupported_envelope")
             op = self.registry.operations.get(request.op)
@@ -284,6 +285,12 @@ class Authority:
     def record(self, op, result, started, origin):
         history = self.store.history
         if history.path is None:
+            return
+        if getattr(self, "service_generation", None) and result.code in (
+            "read",
+            "unchanged",
+            "empty",
+        ):
             return
         parent = origin or cause.get()
         depth = parent.depth if parent else 0

@@ -13,9 +13,28 @@ from aos.core.api import Name, Refused
 def git(root, *args):
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     env.update(GIT_TERMINAL_PROMPT="0", GIT_NO_LAZY_FETCH="1", GIT_OPTIONAL_LOCKS="0")
+    flags = [
+        "-c",
+        "core.hooksPath=/dev/null",
+        "-c",
+        "core.fsmonitor=false",
+        "-c",
+        "submodule.recurse=false",
+    ]
+    if args[0] in {"status", "checkout"} or args[:2] == ("worktree", "remove"):
+        # Git may otherwise execute local clean, smudge or process commands.
+        keys = git(root, "config", "--null", "--name-only", "--list")
+        drivers = {
+            key.rsplit(b".", 1)[0]
+            for key in keys.split(b"\0")
+            if key.startswith(b"filter.") and key.count(b".") >= 2
+        }
+        for driver in sorted(drivers):
+            for override in (".clean=", ".smudge=", ".process=", ".required=false"):
+                flags.extend(["-c", os.fsdecode(driver) + override])
     try:
         return subprocess.check_output(
-            ["git", "-C", root, "-c", "core.hooksPath=/dev/null", *args],
+            ["git", "-C", root, *flags, *args],
             stderr=subprocess.DEVNULL,
             env=env,
             timeout=30,
@@ -109,24 +128,22 @@ class Local:
         ):
             raise Refused("workspace.repository_mismatch")
 
-    def base(self):
+    def base(self, *, create=True):
         if not self.ws.managed:
-            return folder(self.ws.root, "artifacts")
+            return folder(self.ws.root, "artifacts", create)
         root = self.primary()
         if tracked(root):
             raise Refused("workspace.tracked_root")
-        path = folder(root, ".aos-work")
+        path = folder(root, ".aos-work", create)
         ignore = path / ".gitignore"
-        try:
-            with ignore.open("x") as stream:
-                stream.write("*\n")
-        except FileExistsError:
-            if (
-                ignore.is_symlink()
-                or not ignore.is_file()
-                or ignore.read_bytes() != b"*\n"
-            ):
-                raise Refused("workspace.invalid_ignore")
+        if create:
+            try:
+                with ignore.open("x") as stream:
+                    stream.write("*\n")
+            except FileExistsError:
+                pass
+        if ignore.is_symlink() or not ignore.is_file() or ignore.read_bytes() != b"*\n":
+            raise Refused("workspace.invalid_ignore")
         return path
 
     def scratch(self, **selectors):
@@ -141,7 +158,7 @@ class Local:
             msgspec.convert(name, Name)
         except msgspec.ValidationError as exc:
             raise Refused("workspace.invalid_name") from exc
-        trees = folder(self.base(), "trees", create)
+        trees = folder(self.base(create=create), "trees", create)
         parent = folder(trees, self.seat, create)
         return parent / name, parent / ("." + name + ".commit")
 
@@ -167,9 +184,19 @@ class Local:
         ):
             raise Refused("workspace.linked_dependency")
         self.access("create")
-        git(primary, "worktree", "add", "--detach", "--quiet", repo, head)
+        git(
+            primary,
+            "worktree",
+            "add",
+            "--detach",
+            "--no-checkout",
+            "--quiet",
+            repo,
+            head,
+        )
         repo.chmod(0o700)
         self.check(repo)
+        git(repo, "checkout", "--quiet", "--detach", head)
         info = describe(repo, True)
         if info["head"] != head or info["dirty"] or info["branch"]:
             raise Refused("workspace.unexpected_checkout")

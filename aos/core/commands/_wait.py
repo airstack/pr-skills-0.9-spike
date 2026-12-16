@@ -3,6 +3,7 @@
 import click
 
 from ..context import emit
+from ..tracing import arming
 from ..watcher import client
 from ..watcher.arming import arm
 
@@ -31,5 +32,6 @@ def run(workspace, scope, timeout, *, background):
                 "or aos watch-mode manual to opt out.",
                 err=True,
             )
+        arming(workspace)
         return client.background_wait(*args)
     emit(client.wait(*args))

@@ -301,6 +301,51 @@ class MergeForge(FakeForge):
     failure = False
     closed = False
     put_count = 0
+    graphql_reads = 0
+
+    def page(self, payload):
+        from copy import deepcopy
+
+        self.graphql_reads += 1
+        row = deepcopy(self.row)
+        row.update(id="PR7", updatedAt="2026-12-12T12:00:00Z")
+        fields = (
+            "comments",
+            "reviews",
+            "reviewThreads",
+            "commits",
+            "closingIssuesReferences",
+            "contexts",
+        )
+        variables = payload["variables"]
+        for name in fields:
+            parent = (
+                row["last"]["nodes"][0]["commit"]["statusCheckRollup"]
+                if name == "contexts"
+                else row
+            )
+            if parent is None:
+                continue
+            if name not in variables:
+                parent.pop(name)
+                continue
+            assert f"{name}(first:100,after:${name})" in payload["query"]
+            page = parent[name]
+            token = variables[name]
+            start = int(token.removeprefix(name + "-")) if token else 0
+            nodes = page["nodes"][start : start + 100]
+            for i, node in enumerate(nodes, start):
+                if name != "commits":
+                    node.setdefault("id", f"{name}-{i}")
+            end = start + len(nodes)
+            page.update(
+                nodes=nodes,
+                pageInfo={
+                    "hasNextPage": end < page["totalCount"],
+                    "endCursor": f"{name}-{end}" if nodes else None,
+                },
+            )
+        return row
 
     def api(self, path, body=None, *, method=None):
         if method == "PUT":
@@ -327,7 +372,7 @@ class MergeForge(FakeForge):
                     "repository": {
                         "nameWithOwner": self.repo,
                         "defaultBranchRef": {"name": "main"},
-                        "pullRequest": self.row,
+                        "pullRequest": self.page(body),
                     }
                 }
             }

@@ -30,3 +30,12 @@ def settings(home, checkout):
         if path.is_file():
             result.update(FIELD.findall(path.read_text(encoding="utf8")))
     return result
+
+
+def diagnostics(root):
+    """Optional local recording must never prevent an operation."""
+    try:
+        home = primary(root.parent)
+        return settings(home, home).get("AOS_HISTORY") == "yes"
+    except (ValueError, OSError):
+        return False

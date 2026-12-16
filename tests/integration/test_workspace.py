@@ -135,3 +135,75 @@ class Workspaces(unittest.TestCase):
         self.commit(self.repo)
         with self.assertRaisesRegex(Refused, "linked_dependency"):
             self.local.create("copy", "HEAD")
+
+    def view(self, *args, status=0):
+        import json
+
+        from click.testing import CliRunner
+
+        from aos.plugins.workspace.commands import workspace
+
+        result = CliRunner().invoke(workspace, args, obj=self.ws)
+        self.assertEqual(
+            result.exit_code, status, repr(result.exception) + result.output
+        )
+        return json.loads(result.output)
+
+    def test_plans_do_not_create_or_follow_paths(self):
+        self.assertEqual(self.view("size")["bytes"], 0)
+        self.assertFalse(self.view("prune")["trees"])
+        self.assertFalse((self.repo / ".aos-work").exists())
+        tree = Path(self.local.create("check", "HEAD")["path"])
+        self.assertTrue(self.view("prepare", "check")["clean_start"])
+        self.assertEqual(self.view("prune")["trees"][0]["status"], "eligible")
+        (self.repo / "notes.local").write_text("keep")
+        (self.repo / "other.local").symlink_to(self.repo / "notes.local")
+        (self.repo / "skip.local").write_text("keep")
+        (tree / "skip.local").symlink_to("missing")
+        self.assertEqual(self.view("link", "check", "*")["candidates"], ["notes.local"])
+        self.assertFalse((tree / "notes.local").exists())
+        self.assertFalse(self.view("prepare", "check", status=1)["clean_start"])
+        (tree / "loop").symlink_to(self.repo)
+        before = self.view("size", "check")
+        (self.repo / "notes.local").write_bytes(b"x" * 100000)
+        self.assertEqual(before, self.view("size", "check"))
+        scratch = Path(self.local.scratch()["path"])
+        (scratch / "preserved").write_text("keep")
+        plan = self.view("prune", "--days", "0")
+        self.assertTrue(plan["private_scratch"]["review"])
+        self.assertEqual(plan["trees"][0]["status"], "workspace.preserve")
+        self.assertTrue((scratch / "preserved").exists())
+        self.assertTrue(tree.exists())
+
+    def test_dirty_branch_links_rename_and_limit(self):
+        branch = self.local.inspect()["branch"]
+        self.assertFalse(self.view("dirty", "--base-branch", branch)["dirty"])
+        self.assertTrue(self.view("dirty", "--base-branch", "wrong", status=1)["dirty"])
+        git(self.repo, "mv", ".gitignore", "renamed")
+        (self.repo / "extra").write_text("extra")
+        (self.repo / ".venv").symlink_to(self.repo)
+        status = self.view("dirty", "--base-branch", branch, "--max", "1", status=1)
+        self.assertEqual(status["files"], [{"path": "renamed", "status": "R "}])
+        self.assertEqual(status["omitted"], 2)
+        self.assertEqual(status["linked_dependencies"], [".venv"])
+
+    def test_repo_commands_do_not_run_in_checkout_or_status(self):
+        marker = self.repo.parent / "executed"
+        (self.repo / ".gitattributes").write_text("tracked filter=custom\n")
+        (self.repo / "tracked").write_text("content")
+        self.commit(self.repo)
+        script = self.repo / ".git" / "hooks" / "post-checkout"
+        script.write_text(f'#!/bin/sh\ntouch "{marker}"\ncat\n')
+        script.chmod(0o700)
+        for key in [
+            "core.fsmonitor",
+            "filter.custom.clean",
+            "filter.custom.smudge",
+            "filter.custom.process",
+        ]:
+            git(self.repo, "config", key, str(script))
+        tree = Path(self.local.create("check", "HEAD")["path"])
+        self.assertEqual((tree / "tracked").read_text(), "content")
+        (tree / "tracked").write_text("content2")
+        self.assertTrue(self.local.inspect("check")["dirty"])
+        self.assertFalse(marker.exists())

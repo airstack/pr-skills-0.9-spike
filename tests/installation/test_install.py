@@ -140,6 +140,9 @@ esac
             snapshot,
         )
         root = repo / ".git/aos"
+        config = repo / ".aos-pr-skills/config"
+        config.mkdir(exist_ok=True)
+        (config / "pr-skills.local.env").write_text('AOS_HISTORY="yes"\n')
         (root / "watch.env").write_text("AOS_UNIFIED_WATCH=yes\nAOS_WATCH_TIMEOUT=5\n")
         seat = {"AOS_SEAT": "ops", "AOS_EXECUTION": "e2"}
         run(
@@ -218,6 +221,10 @@ esac
             )
         finally:
             stop()
+        activity = json.loads(run(linked, launcher, "--operator", "activity"))
+        self.assertGreaterEqual(activity["events"]["watch.requested"], 2)
+        self.assertIn("operation/inbox.send", activity["calls"])
+        self.assertNotIn("note7", json.dumps(activity))
         run(linked, launcher, "state", "export", code=2)
         run(linked, launcher, "--operator", "state", "export", code=2, **actor)
         run(linked, launcher, "--as", "lead", "d1", "state", "export", code=2)
