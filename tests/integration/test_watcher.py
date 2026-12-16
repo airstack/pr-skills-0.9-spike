@@ -7,7 +7,6 @@ import unittest
 from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
-from time import monotonic, sleep
 from unittest.mock import patch
 
 from aos.core.store import Store
@@ -15,15 +14,7 @@ from aos.core.watcher import client, server
 from aos.plugins import decode
 from aos.plugins.capture.reader import project, records
 from tests.fixtures import SAMPLE
-
-
-def until(check):
-    deadline = monotonic() + 5
-    while monotonic() < deadline:
-        if check():
-            return
-        sleep(0.01)
-    raise AssertionError("watcher condition timed out")
+from tests.integration.support import until
 
 
 class Watcher(unittest.TestCase):

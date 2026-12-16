@@ -2,11 +2,15 @@
 
 import tempfile
 import unittest
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 from pathlib import Path
+from uuid import UUID
 
 from aos.core.api import Caller
+from aos.core.watcher import client
 from aos.sdk import connect
+from tests.integration.support import until
 
 HEAD = "a" * 40
 
@@ -19,7 +23,7 @@ class Fleet(unittest.TestCase):
         self.operator = self.stack.enter_context(connect(self.root, history=True))
         self.director = self.bind(self.operator, "director", "d")
 
-    def bind(self, supervisor, role, name, identity=None):
+    def bind(self, supervisor, role, name, identity=None, *, lane=None):
         parent = supervisor.caller.seat if role != "director" else None
         execution = "exec-" + name
         result = supervisor.call(
@@ -30,6 +34,7 @@ class Fleet(unittest.TestCase):
                 "execution": execution,
                 "identity": identity or name,
                 "parent": parent,
+                "lane": lane,
             },
         )
         self.assertEqual(result.code, "committed", result)
@@ -177,3 +182,62 @@ class Fleet(unittest.TestCase):
                 self.assertEqual(
                     default.call("protocol.current", {}).code, "writer_pin_mismatch"
                 )
+
+    def test_idle_lanes_and_unchanged_head_receive_work(self):
+        lanes = ("platform", "deploy")
+        for lane in lanes:
+            self.bind(self.director, "coordinator", lane, lane=lane)
+        owner = self.bind(self.director, "owner", "o")
+        self.bind(owner, "implementer", "i")
+        reviewer = self.bind(owner, "reviewer", "r")
+        plan = {"pr": 7, "head": HEAD, "implementer": "i", "reviewer": "r"}
+        self.assertEqual(owner.call("review.plan", plan).code, "committed")
+
+        def wait(scope, seat):
+            return client.wait(
+                self.root, scope, 5, {"seat": seat, "execution": "exec-" + seat}
+            )["delivery"]
+
+        client.ensure(self.root)
+        try:
+            with ThreadPoolExecutor(3) as pool:
+                first = {
+                    lane: pool.submit(wait, "lane/" + lane, lane) for lane in lanes
+                }
+                verdict = pool.submit(wait, "seat/o", "o")
+                until(lambda: client.status(self.root).get("waiting") == 3)
+                for comment, lane in enumerate(lanes * 2, 1):
+                    result = self.director.call(
+                        "board.accept", {"board": 7, "comment": comment, "lane": lane}
+                    )
+                    self.assertEqual(result.outcome, "pending")
+                result = reviewer.call(
+                    "review.attest", {"pr": 7, "head": HEAD, "verdict": "approved"}
+                )
+                self.assertEqual(result.outcome, "pending")
+                signal = verdict.result()["signal"]
+                self.assertEqual(
+                    (signal["reason"], signal["subject"]),
+                    ("review.attested", "review/7"),
+                )
+                for index, lane in enumerate(lanes, 1):
+                    scope = "lane/" + lane
+                    delivery = first[lane].result()
+                    for comment in (index, index + 2):
+                        if comment != index:
+                            delivery = wait(scope, lane)
+                        self.assertEqual(
+                            delivery["signal"]["subject"], f"board/comment-7-{comment}"
+                        )
+                        self.assertEqual(
+                            self.operator.store.ack(
+                                scope,
+                                UUID(delivery["id"]),
+                                Caller(lane, "exec-" + lane),
+                            ),
+                            "acked",
+                        )
+                    self.assertIsNone(self.operator.store.wait(scope))
+        finally:
+            client.request(self.root, "stop")
+            until(lambda: client.status(self.root)["state"] == "off")

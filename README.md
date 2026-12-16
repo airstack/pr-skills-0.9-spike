@@ -1,9 +1,9 @@
-# AOS 0.9 development spike
+# AOS 0.9 implementation
 
-Can a board order or a review result wake the right seat even if a process
-dies or diagnostics disappear? This offline prototype tests the storage
-and delivery parts of the [architecture](https://github.com/airstack/pr-skills/pull/293).
-It never executes captured commands or writes to a live fleet.
+This repository is the development home of the AOS runtime for pr-skills
+0.9.0. The [implementation plan](docs/implementation.md) tracks the work
+to integrate this code into the upstream distribution. The current build
+runs offline. It never executes captured commands or writes to a live fleet.
 
 ## Start here
 
@@ -159,7 +159,7 @@ counts cannot establish a completed review, eligible recipients, delivery
 or a missed wake. A missing exit is unknown. Loss counts are lower bounds.
 Use independent observations to check predictions.
 
-## What to measure before a port
+## What to measure before integration
 
 - Run [operations.py](benchmarks/operations.py) with `uv run --frozen python
   benchmarks/operations.py` to compare warm writes, retries and reads with
@@ -216,7 +216,7 @@ Keep a fast, deterministic example for each behavior that guides development.
 Add a regression when a design bug is easy to reintroduce. Defer exhaustive
 platform, migration and policy matrices to upstream integration.
 
-For the port, group upstream tests by the rule they protect. Track each group
+For integration, group upstream tests by the rule they protect. Track each group
 as keep unchanged, retarget to a public operation, replace with a scenario,
 or retire with a reason. Run existing black-box cases against both versions
 where practical. Keep old regression evidence until replacement coverage
