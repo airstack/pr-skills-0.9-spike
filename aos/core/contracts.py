@@ -35,6 +35,7 @@ class Repair(Wire):
     request: Request
     pin: str
     resources: list[Resource]
+    ranges: dict[str, Rev]
     notifications: list[tuple[str, str, str]]
     result: dict
     digest: str

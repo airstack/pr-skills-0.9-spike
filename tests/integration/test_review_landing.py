@@ -1,0 +1,557 @@
+"""Exercise the entire classified review path through the bundled operation API."""
+
+import tempfile
+import unittest
+from contextlib import ExitStack
+from pathlib import Path
+
+from aos.core.api import Caller
+from aos.sdk import connect
+
+HEAD = "a" * 40
+BASE = "b" * 40
+PACKAGE = "c" * 64
+COLD = "d" * 64
+
+
+class ReviewLanding(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        self.operator = stack.enter_context(connect(root))
+
+        def bind(parent, name, role, identity=None):
+            result = parent.call(
+                "seat.bind",
+                {
+                    "seat": name,
+                    "role": role,
+                    "execution": "e-" + name,
+                    "identity": identity or name,
+                    "parent": None if parent is self.operator else parent.caller.seat,
+                },
+            )
+            self.assertEqual(result.code, "committed", result)
+            return stack.enter_context(connect(root, Caller(name, "e-" + name)))
+
+        self.root = bind(self.operator, "d", "director")
+        self.owner = bind(self.root, "o", "owner")
+        self.merger = bind(self.root, "m", "merger")
+        bind(self.owner, "author", "implementer")
+        self.readers = {
+            sid: bind(self.owner, sid, "reviewer")
+            for sid in ("first", "second", "cold", "fresh")
+        }
+        bind(self.owner, "alias", "reviewer", "first")
+        self.evidence = {
+            "head": HEAD,
+            "base": BASE,
+            "policy": "e" * 64,
+            "changed": 2,
+            "files": [
+                {"path": "notes.md", "changes": 3},
+                {"path": "renamed.py", "changes": 2, "previous": "auth/access.py"},
+            ],
+            "issues": [42],
+            "depth": ["STANDARD  2 reads"],
+            "findings_only": ["security"],
+        }
+        self.ruling = {
+            "pr": 7,
+            "owner": "o",
+            "evidence": self.evidence,
+            "level": "docs",
+            "reads": 0,
+            "cold": 0,
+        }
+        approved = self.root.call("review.classify", self.ruling)
+        self.assertEqual(approved.code, "committed", approved)
+        self.assertEqual(
+            [approved.data[k] for k in ("level", "reads", "cold", "restricted")],
+            ["security", 2, 1, True],
+        )
+        self.plan = {
+            "pr": 7,
+            "head": HEAD,
+            "implementer": "author",
+            "classification": approved.data["classification"],
+            "readers": ["first", "second"],
+            "cold": ["cold"],
+            "package": PACKAGE,
+            "package_base": BASE,
+            "cold_package": COLD,
+            "cold_base": BASE,
+        }
+
+    def create(self):
+        result = self.owner.call("review.plan", self.plan)
+        self.assertEqual(result.code, "committed", result)
+        self.scope = {"pr": 7, "head": HEAD, "plan": result.data["plan"]}
+        self.check = {**self.scope, "evidence": self.evidence}
+
+    def attest(self, sid, **changes):
+        return self.readers[sid].call(
+            "review.attest",
+            {
+                **self.scope,
+                "verdict": "approved",
+                "package": COLD if sid == "cold" else PACKAGE,
+                **changes,
+            },
+        )
+
+    def test_multi_reader_wakes_stable_then_grant_rechecks(self):
+        self.create()
+        wait = self.owner.store.wait
+        second = wait("seat/second")
+        self.assertIsNone(wait("seat/cold"))
+        self.assertEqual(self.attest("cold").code, "review.out_of_turn")
+        self.assertEqual(self.attest("first", edited=True).code, "review.findings_only")
+        self.assertEqual(self.attest("first").code, "committed")
+        self.assertEqual(self.attest("first").code, "unchanged")
+        self.assertIsNone(wait("seat/first"))
+        self.assertEqual(wait("seat/second"), second)
+        self.assertEqual(self.attest("second", verdict="nonblocking").code, "committed")
+        self.assertIsNotNone(wait("seat/cold"))
+        self.assertIsNone(wait("seat/o"))
+        self.assertEqual(
+            self.attest("cold", package=PACKAGE).code, "review.wrong_package"
+        )
+        self.assertEqual(self.attest("cold").data["status"], "nonblocking")
+        self.assertEqual(wait("seat/o").signal.reason, "review.attested")
+        self.assertEqual(
+            self.owner.call("review.verify", self.check).data["received"], 2
+        )
+        self.assertEqual(
+            self.owner.call("landing.enqueue", {**self.check, "issue": 42}).code,
+            "committed",
+        )
+        claim = {**self.check, "merger": "m", "execution": "e-m"}
+        self.assertEqual(self.root.call("landing.claim", claim).code, "committed")
+        attempt = {**self.check, "generation": 1}
+        changed = {**attempt, "evidence": {**self.evidence, "policy": "f" * 64}}
+        self.assertEqual(
+            self.merger.call("landing.begin", changed).code, "review.stale_inputs"
+        )
+        hold = {"action": "merge", "issue": 42, "token": "incident"}
+        self.operator.call("control.hold", hold)
+        self.assertEqual(self.merger.call("landing.begin", attempt).code, "issue_held")
+        self.operator.call("control.release", hold)
+        self.assertEqual(self.merger.call("landing.begin", attempt).code, "committed")
+        self.assertEqual(self.merger.call("landing.begin", attempt).outcome, "unknown")
+
+    def test_ruling_revision_and_fresh_cold_reader(self):
+        invalid = {**self.plan, "readers": ["first", "alias"]}
+        self.assertEqual(
+            self.owner.call("review.plan", invalid).code,
+            "review.independent_reader_required",
+        )
+        self.assertEqual(
+            self.owner.call("review.plan", {**self.plan, "cold": []}).code,
+            "review.insufficient_readers",
+        )
+        self.create()
+        self.assertEqual(self.attest("first").code, "committed")
+        cosmetic = {
+            **self.evidence,
+            "files": self.evidence["files"][::-1],
+            "depth": ["standard 2 reads "],
+        }
+        self.assertEqual(
+            self.root.call(
+                "review.classify", {**self.ruling, "evidence": cosmetic}
+            ).code,
+            "unchanged",
+        )
+        update = {
+            **self.ruling,
+            "previous": self.plan["classification"],
+            "evidence": {**self.evidence, "priority": "p1"},
+        }
+        changed = self.root.call("review.classify", update)
+        self.assertEqual(changed.code, "committed")
+        self.assertIsNone(self.owner.store.wait("seat/second"))
+        self.assertEqual(self.attest("second").code, "review.stale_plan")
+        self.plan.update(
+            previous=self.scope["plan"], classification=changed.data["classification"]
+        )
+        invalid = {**self.plan, "readers": ["second", "fresh"], "cold": ["alias"]}
+        self.assertEqual(
+            self.owner.call("review.plan", invalid).code,
+            "review.fresh_cold_reader_required",
+        )
+        old = self.scope["plan"]
+        self.create()
+        self.assertEqual(self.attest("first", plan=old).code, "review.stale_plan")
+        self.assertEqual(
+            self.attest("first", verdict="blocked").code, "review.finding_required"
+        )
+        self.attest("first", verdict="blocked", findings=["f1"])
+        self.assertEqual(self.attest("second").data["status"], "blocked")
+        self.assertIsNone(self.owner.store.wait("seat/cold"))
+        self.assertEqual(
+            self.owner.call(
+                "review.plan",
+                {
+                    **self.plan,
+                    "previous": self.scope["plan"],
+                    "readers": ["second", "fresh"],
+                },
+            ).code,
+            "review.unresolved_blocker",
+        )
+
+
+class FakeForge:
+    repo = "example/project"
+
+    def __init__(self):
+        self.reads = 0
+        self.move = False
+        self.short = False
+
+    def api(self, path):
+        from base64 import b64encode
+
+        if "/contents/" in path:
+            raw = (
+                b'AOS_REVIEW_FINDINGS_ONLY="security"'
+                if "pr-skills.env" in path
+                else b"compiled policy"
+            )
+            return {
+                "type": "file",
+                "encoding": "base64",
+                "content": b64encode(raw).decode(),
+                "size": len(raw),
+            }
+        if "/compare/" in path:
+            return {"merge_base_commit": {"sha": BASE}}
+        if "/files?" in path:
+            start = 100 * (int(path.split("page=")[-1]) - 1)
+            end = 100 if self.short else 101
+            return [
+                {"filename": f"file{n}.md", "changes": 1}
+                for n in range(start, min(start + 100, end))
+            ]
+        if path.endswith("/issues/42"):
+            return {"number": 42, "labels": [{"name": "P0"}]}
+        if path.endswith("/pulls/7"):
+            self.reads += 1
+            head = "0" * 40 if self.move and self.reads > 1 else HEAD
+            return {
+                "number": 7,
+                "state": "open",
+                "labels": [],
+                "changed_files": 101,
+                "head": {"sha": head},
+                "base": {"sha": BASE},
+                "body": "Review depth: 2 reads\nOther detail",
+            }
+        raise AssertionError(path)
+
+
+class GithubEvidence(unittest.TestCase):
+    def test_changed_head_or_short_page_never_supplies_evidence(self):
+        from aos.core.api import Refused, encode
+        from aos.plugins.rounds.github import observe
+
+        result = observe(FakeForge(), 7, [42], HEAD)
+        self.assertTrue(result.urgent)
+        self.assertEqual(result.depth, ("2 reads",))
+        self.assertEqual(result.changed, 101)
+        self.assertNotIn(b"file42", encode(result))
+        for flag, reason in [
+            ("move", "review.observation_changed"),
+            ("short", "review.incomplete_files"),
+        ]:
+            forge = FakeForge()
+            setattr(forge, flag, True)
+            with self.assertRaisesRegex(Refused, reason):
+                observe(forge, 7, [42], HEAD)
+
+
+def connection(*nodes):
+    return {"totalCount": len(nodes), "nodes": list(nodes)}
+
+
+class MergeForge(FakeForge):
+    failure = False
+    closed = False
+    put_count = 0
+
+    def api(self, path, body=None, *, method=None):
+        if method == "PUT":
+            assert path == f"repos/{self.repo}/pulls/7/merge"
+            assert body == {"sha": HEAD, "merge_method": "merge"}
+            self.put_count += 1
+            self.closed = True
+            if self.failure:
+                raise TimeoutError
+            return {"merged": True, "sha": "9" * 40}
+        if self.closed:
+            if path.endswith("/issues/42"):
+                return {"state": "closed", "number": 42}
+            return {
+                "number": 7,
+                "head": {"sha": HEAD},
+                "merged": True,
+                "state": "closed",
+                "merge_commit_sha": "9" * 40,
+            }
+        if path == "graphql":
+            return {
+                "data": {
+                    "repository": {
+                        "nameWithOwner": self.repo,
+                        "defaultBranchRef": {"name": "main"},
+                        "pullRequest": self.row,
+                    }
+                }
+            }
+        return super().api(path)
+
+    def signed(self, plan):
+        body = f"<!-- @aos action=signoff skill=pr-owner agent=o head={HEAD} plan={plan} v=2 -->"
+        stamp = "2026-12-12T12:00:00Z"
+        self.row = {
+            "number": 7,
+            "state": "OPEN",
+            "isDraft": False,
+            "headRefOid": HEAD,
+            "baseRefOid": BASE,
+            "baseRefName": "main",
+            "mergeable": "MERGEABLE",
+            "mergeStateStatus": "CLEAN",
+            "reviewDecision": "APPROVED",
+            "body": "Closes #42",
+            "autoMergeRequest": None,
+            "closingIssuesReferences": connection(
+                {
+                    "number": 42,
+                    "state": "OPEN",
+                    "repository": {"nameWithOwner": self.repo},
+                }
+            ),
+            "comments": connection(
+                {
+                    "databaseId": 123,
+                    "body": body,
+                    "createdAt": stamp,
+                    "updatedAt": stamp,
+                    "author": {"login": "person"},
+                }
+            ),
+            "reviews": connection(),
+            "reviewThreads": connection(),
+            "commits": connection({"commit": {"oid": HEAD, "message": "Resolve #42"}}),
+            "last": {
+                "nodes": [
+                    {
+                        "commit": {
+                            "oid": HEAD,
+                            "statusCheckRollup": {
+                                "state": "SUCCESS",
+                                "contexts": connection(
+                                    {
+                                        "__typename": "CheckRun",
+                                        "status": "COMPLETED",
+                                        "conclusion": "SUCCESS",
+                                    }
+                                ),
+                            },
+                        }
+                    }
+                ]
+            },
+        }
+        return body
+
+
+class Publication(unittest.TestCase):
+    def setUp(self):
+        import os
+        from time import time_ns
+        from unittest.mock import patch
+
+        from aos.bundle import registry
+        from aos.core import enrollment
+        from aos.core.registry import digest
+        from aos.plugins import decode
+        from aos.plugins.rounds.github import observe
+
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        base = Path(stack.enter_context(tempfile.TemporaryDirectory()))
+        stack.enter_context(patch.dict(os.environ, AOS_HOST_FILE=str(base / "machine")))
+        enrollment.host(create=True)
+        directory = base / "git" / "aos"
+        directory.parent.mkdir()
+        self.forge = MergeForge()
+        enrollment.initialize(directory, self.forge.repo, "node", registry(), decode)
+        operator = stack.enter_context(connect(directory))
+
+        def bind(parent, role, name):
+            self.ok(
+                parent,
+                "seat.bind",
+                seat=name,
+                identity=name,
+                role=role,
+                execution="e-" + name,
+                parent=None if parent is operator else parent.caller.seat,
+                route=name,
+                routing_verified=True,
+            )
+            return stack.enter_context(connect(directory, Caller(name, "e-" + name)))
+
+        self.root = bind(operator, "director", "d")
+        row = {
+            "pr": 7,
+            "branch": "feature",
+            "head": HEAD,
+            "issues": [42],
+            "generation": 1,
+            "state": "open",
+            "signals": {
+                "ci": "SUCCESS",
+                "mergeable": "MERGEABLE",
+                "decision": "APPROVED",
+                "signoff": False,
+                "discussion": "d",
+            },
+        }
+        self.ok(
+            operator,
+            "scheduler.sync",
+            started_ms=time_ns() // 1_000_000,
+            generation=1,
+            source="fixture",
+            rows=[row],
+        )
+        owner = bind(self.root, "owner", "o")
+        self.ok(
+            self.root,
+            "scheduler.reserve",
+            owner="o",
+            request="req",
+            terminal="land",
+            prs=[7],
+        )
+        self.ok(self.root, "scheduler.dispatch", owner="o", request="req")
+        bind(owner, "implementer", "i")
+        readers = [bind(owner, "reviewer", n) for n in ("r1", "r2", "r3")]
+        self.merger = bind(self.root, "merger", "m")
+        self.evidence = observe(self.forge, 7, [42], HEAD)
+        ruling = self.ok(
+            self.root,
+            "review.classify",
+            pr=7,
+            owner="o",
+            evidence=self.evidence,
+            level="standard",
+            reads=1,
+            cold=0,
+        )
+        plan = self.ok(
+            owner,
+            "review.plan",
+            pr=7,
+            head=HEAD,
+            implementer="i",
+            readers=["r1", "r2"],
+            cold=["r3"],
+            classification=ruling["classification"],
+            package=PACKAGE,
+            cold_package=COLD,
+            package_base=BASE,
+            cold_base=BASE,
+        )
+        self.plan = plan["plan"]
+        scope = {"pr": 7, "head": HEAD, "plan": self.plan}
+        for index, reader in enumerate(readers):
+            self.ok(
+                reader,
+                "review.attest",
+                **scope,
+                package=COLD if index == 2 else PACKAGE,
+                verdict="approved",
+            )
+        signoff = {
+            **scope,
+            "login": "person",
+            "body": digest(self.forge.signed(self.plan)),
+            "evidence": self.evidence,
+        }
+        self.ok(owner, "tag.prepare", **signoff)
+        self.ok(owner, "tag.confirm", **signoff, comment=123)
+        self.ok(owner, "landing.enqueue", **scope, evidence=self.evidence, issue=42)
+        self.ok(
+            self.root,
+            "landing.claim",
+            **scope,
+            evidence=self.evidence,
+            merger="m",
+            execution="e-m",
+        )
+        self.ok(
+            self.root,
+            "thread.clearance",
+            pr=7,
+            root="d",
+            merger="m",
+            root_execution="e-d",
+            merger_execution="e-m",
+            basis="pinned",
+        )
+
+    def ok(self, actor, op, **payload):
+        result = actor.provider_call(op, payload)
+        self.assertEqual(result.exit_code, 0, result)
+        return result.data
+
+    def run_merge(self, publish):
+        from aos.plugins.landing.publication import merge
+
+        return merge(self.merger, self.forge, 7, HEAD, [42], self.plan, 1, publish)
+
+    def test_only_pinned_commit_with_complete_clean_evidence(self):
+        from aos.core.api import Refused
+
+        self.assertEqual(self.run_merge(False).code, "read")
+        self.assertEqual(self.forge.put_count, 0)
+        commit = self.forge.row["commits"]["nodes"][0]["commit"]
+        commit["message"] = "fixes: #456"
+        with self.assertRaisesRegex(Refused, "closing_intent_mismatch"):
+            self.run_merge(True)
+        commit["message"] = "Fixes #42"
+        self.assertEqual(self.run_merge(True).code, "merged_pending_reconciliation")
+        self.assertEqual(self.forge.put_count, 1)
+        self.assertEqual(
+            self.merger.call("landing.status", {"pr": 7}).data["phase"], "uncertain"
+        )
+
+    def test_timeout_and_verified_shutdown_reconcile_without_repost(self):
+        self.forge.failure = True
+        with self.assertRaisesRegex(OSError, "requires reconciliation"):
+            self.run_merge(True)
+        self.assertEqual(self.forge.put_count, 1)
+        self.assertEqual(
+            self.root.call("seat.retire", {"seat": "m", "execution": "e-m"}).code,
+            "seat.shutdown_required",
+        )
+        self.ok(self.root, "seat.retire", seat="m", execution="e-m", evidence="stopped")
+        self.ok(
+            self.root,
+            "landing.reconcile",
+            pr=7,
+            head=HEAD,
+            generation=1,
+            outcome="merged",
+            merge_sha="9" * 40,
+        )
+        self.assertEqual(
+            self.root.call("landing.status", {"pr": 7}).data["phase"], "landed"
+        )
+        self.assertEqual(self.forge.put_count, 1)

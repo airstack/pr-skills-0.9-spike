@@ -8,7 +8,7 @@ import msgspec
 
 from . import repair
 from .api import Context, Refused, Request, Result, encode
-from .identity import actor_for
+from .identity import actor_for, guard
 from .registry import digest
 from .state import Conflict, State
 
@@ -47,7 +47,11 @@ class Authority:
             return Result("refused", str(exc), uuid4(), {})
         return self.dispatch(encode(request), plan=document)
 
-    def dispatch(self, raw, *, preview=False, plan=None):
+    def provider_call(self, op, payload):
+        """Bundled adapters can submit verified observations. Never exposed by RPC."""
+        return self.dispatch(encode(self.envelope(op, payload)), provider=True)
+
+    def dispatch(self, raw, *, preview=False, plan=None, provider=False):
         trace = uuid4()
         started = monotonic()
         op = None
@@ -60,6 +64,8 @@ class Authority:
             op = self.registry.operations.get(request.op)
             if op is None:
                 raise Refused("unknown_operation")
+            if op.internal and not provider:
+                raise Refused("provider_required")
             if op.v != request.v:
                 raise Refused("unsupported_version")
             if (
@@ -77,14 +83,14 @@ class Authority:
             deadline = started + request.budget_ms / 1000
             try:
                 result = self.execute(
-                    request, op, params, trace, deadline, preview, plan
+                    request, op, params, trace, deadline, preview, plan, provider
                 )
             except Conflict:
                 # A simultaneous retry may have committed while we planned.
                 if not self.state.receipt(self.key(request, op, params)):
                     raise
                 result = self.execute(
-                    request, op, params, trace, deadline, preview, plan
+                    request, op, params, trace, deadline, preview, plan, provider
                 )
         except Refused as exc:
             result = Result("refused", str(exc), trace, {})
@@ -120,18 +126,31 @@ class Authority:
             ]
         )
 
-    def execute(self, request, op, params, trace, deadline, preview, plan):
+    def execute(self, request, op, params, trace, deadline, preview, plan, provider):
         state = self.state
         key = self.key(request, op, params)
-        ctx = Context(None, time_ns() // 1000000, state.read)
+        ctx = Context(
+            None,
+            time_ns() // 1000000,
+            state.read,
+            state.scan,
+            production=getattr(self.store, "production", False),
+        )
+        ctx.provider = provider
+        ctx.read_pending = state.pending
         with state.db as db:
             db.execute(
                 f"PRAGMA busy_timeout={max(0, int((deadline - monotonic()) * 1000))}"
             )
             db.execute("BEGIN")
-            ctx.actor = actor_for(ctx, self.caller)
+            if getattr(self, "service_generation", None):
+                active = ctx.get("service/watcher") or {}
+                if active.get("generation") != self.service_generation:
+                    raise Refused("stale_watcher")
+            ctx.actor = actor_for(ctx, self.caller, op.name)
             if ctx.actor.role not in op.roles:
                 raise Refused("role_denied")
+            guard(ctx, op, params)
             receipt = (
                 state.receipt(key)
                 if op.kind != "read" and op.replay != "resource"
@@ -185,7 +204,7 @@ class Authority:
         if not ctx.changes:
             return Result("ok", "unchanged", trace, result)
         encoded = encode(result)
-        if len(encoded) > 4096:
+        if len(encoded) > (65536 if op.replay == "resource" else 4096):
             raise Refused("result_too_large")
         signals = [
             (

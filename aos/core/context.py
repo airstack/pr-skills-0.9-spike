@@ -9,7 +9,7 @@ from pathlib import Path
 import click
 import msgspec
 
-from .api import Caller
+from .api import Caller, Refused
 from .engine import Authority
 from .identity import OPERATOR
 from .store import Store
@@ -27,6 +27,16 @@ class Workspace:
 
     registry: Callable | None = None
     caller: Caller = OPERATOR
+    managed: bool = False
+    repository: str | None = None
+    node: str | None = None
+    lookup: Callable | None = None
+
+    def verify_repository(self, repo):
+        if self.managed and (
+            repo.lower() != self.repository or self.lookup(repo) != self.node
+        ):
+            raise Refused("fleet.repository_mismatch")
 
     @property
     def receiver(self):
@@ -38,6 +48,8 @@ class Workspace:
         config = self.root / "plugins.json"
         selected = self.registry(config.read_bytes() if config.exists() else None)
         with closing(Store(self.root, self.decode, self.history)) as store:
+            if self.managed and not store.production:
+                raise Refused("fleet.unenrolled")
             yield Authority(store, selected, self.caller)
 
     @contextmanager

@@ -1,4 +1,4 @@
-"""Assemble the offline watcher in a process independent of the CLI."""
+"""Assemble the watcher sources once per enrolled workspace."""
 
 import sys
 from pathlib import Path
@@ -6,5 +6,52 @@ from pathlib import Path
 from .core.watcher.server import run
 from .plugins import decode
 
+
+def sources(root, generation):
+    from .core.watcher.config import settings
+    from .core.watcher.sources import Sources
+    from .plugins.board.github import GitHub
+    from .plugins.board.repository import lookup
+    from .plugins.scheduler.github import synchronize
+    from .sdk import connect
+
+    def fenced(fn):
+        def invoke():
+            with connect(root) as authority:
+                authority.service_generation = generation
+                return fn(authority)
+
+        return invoke
+
+    def refresh(authority):
+        repo = authority.store.repository
+        if lookup(repo) != authority.store.node:
+            raise ValueError("repository mismatch")
+        return synchronize(authority, GitHub(repo))
+
+    if not settings(root).enabled:
+        raise ValueError("watcher disabled")
+    with connect(root) as authority:
+        claim = authority.provider_call("watch.start", {"generation": generation})
+        if claim.exit_code:
+            raise ValueError(claim.code)
+
+    def release():
+        with connect(root) as authority:
+            authority.provider_call("watch.stop", {"generation": generation})
+
+    return Sources(
+        {
+            "decisions": (5, fenced(lambda a: a.provider_call("decision.expire", {}))),
+            "pulls": (60, fenced(refresh)),
+        }
+    ), release
+
+
 if __name__ == "__main__":
-    run(Path(sys.argv[1]), decode, int(sys.argv[2]) if len(sys.argv) > 2 else None)
+    run(
+        Path(sys.argv[1]),
+        decode,
+        int(sys.argv[2]) if len(sys.argv) > 2 else None,
+        sources,
+    )

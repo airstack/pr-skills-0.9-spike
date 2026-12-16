@@ -1,6 +1,7 @@
 """Select bundled code by ID. No dynamic module lookup or executable config."""
 
 from hashlib import blake2b
+from pathlib import Path
 from typing import Literal
 
 import msgspec
@@ -59,12 +60,21 @@ class Registry:
         services = [(name, p.id) for p in self.plugins.values() for name in p.services]
         if len(services) != len(config.services) or dict(services) != config.services:
             raise ValueError("service binding mismatch")
+        artifact = Path(__file__).resolve().parents[1] / "runtime.sha256"
+        self.writer = "aos.1"
+        if artifact.exists():
+            checksum = artifact.read_text().strip()
+            if len(checksum) != 64 or any(
+                c not in "0123456789abcdef" for c in checksum
+            ):
+                raise ValueError("invalid runtime digest")
+            self.writer += "-" + checksum
         self.pin = digest(self.describe())
 
     def describe(self):
         return {
             "config": msgspec.to_builtins(self.config),
-            "writer": "spike.1",
+            "writer": self.writer,
             "operations": {
                 name: {
                     "v": op.v,
@@ -72,6 +82,7 @@ class Registry:
                     "event": op.event,
                     "kind": op.kind,
                     "repair": op.repair,
+                    "internal": op.internal,
                     "replay": op.replay,
                     "payload": msgspec.json.schema(op.params),
                     "result": msgspec.json.schema(op.result),

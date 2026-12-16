@@ -24,6 +24,12 @@ class Seen(Accepted):
 
 
 def accept(ctx, p):
+    if ctx.production:
+        raise Refused("board.provider_required")
+    return store_order(ctx, p)
+
+
+def store_order(ctx, p):
     order = p.marker or f"comment-{p.board}-{p.comment}"
     key = "board/" + order
     existing = ctx.get(key)
@@ -38,7 +44,7 @@ def accept(ctx, p):
 
 
 def notify(ctx, op, p, result):
-    if ctx.changes:
+    if "board/" + result["order"] in ctx.changes:
         ctx.notify("lane/" + p.lane, "board.directive", "board/" + result["order"])
 
 

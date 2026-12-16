@@ -22,6 +22,7 @@ class Signal(Protocol):
 class Delivery(msgspec.Struct, frozen=True):
     id: UUID
     signal: object
+    scope: str = ""
 
 
 class Notification(

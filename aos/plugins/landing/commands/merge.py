@@ -1,0 +1,34 @@
+import click
+
+from aos.core.context import deliver
+from aos.plugins.board.github import GitHub
+from aos.plugins.rounds.commands._shared import NUMBER, observed
+
+from ..publication import merge as publish_merge
+
+
+@click.command()
+@observed
+@click.option("--plan", required=True)
+@click.option("--generation", type=NUMBER, required=True)
+@click.option(
+    "--publish",
+    is_flag=True,
+    help="Submit exactly one SHA-pinned merge after the checks.",
+)
+@click.pass_obj
+def merge(workspace, pr, head, repo, issues, plan, generation, publish):
+    """Check the granted landing. Publication requires an enrolled merger and explicit opt-in.
+
+    Example
+      aos --as m m1 landing merge 7 --repo org/repo --head HEAD --issue 42 --plan ID --generation 1
+    """
+    if not workspace.managed:
+        raise click.UsageError("use the enrolled checkout")
+    workspace.verify_repository(repo)
+    with workspace.authority() as authority:
+        deliver(
+            publish_merge(
+                authority, GitHub(repo), pr, head, issues, plan, generation, publish
+            )
+        )

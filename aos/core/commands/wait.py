@@ -3,10 +3,11 @@ import msgspec
 
 from ..context import emit
 from ..watcher import client
+from ..watcher.config import settings
 
 
 @click.command()
-@click.argument("scope")
+@click.argument("scope", required=False)
 @click.option(
     "--timeout",
     type=click.FloatRange(0, 86400),
@@ -27,6 +28,20 @@ def wait(workspace, scope, timeout):
     Example
       aos wait pr/7 --timeout 5
     """
+    if not scope and not workspace.receiver:
+        raise click.UsageError("provide a scope or bind a seat with --as")
+    scope = scope or "@self"
+    if workspace.managed:
+        cfg = settings(workspace.root)
+        if not cfg.enabled:
+            with workspace.session() as (store, result):
+                result.update(
+                    delivery=store.wait(scope, workspace.receiver),
+                    mode="manual",
+                    next="Check the board, inbox and PRs directly. Unified watch is disabled.",
+                )
+            return
+        timeout = min(timeout, cfg.timeout)
     emit(
         client.wait(
             workspace.root, scope, timeout, msgspec.to_builtins(workspace.receiver)

@@ -2,8 +2,10 @@
 
 This repository is the development home of the AOS runtime for pr-skills
 0.9.0. The [implementation plan](docs/implementation.md) tracks the work
-to integrate this code into the upstream distribution. The current build
-runs offline. It never executes captured commands or writes to a live fleet.
+to integrate this code into the upstream distribution. The default workspace runs offline. The [managed repository mode](docs/managed.md)
+can read GitHub and includes explicit publication commands. It is under
+development. Use disposable checkouts for testing. Captured commands are
+never executed.
 
 ## Start here
 
@@ -124,9 +126,8 @@ ends active waits with a manual check message.
 
 This experiment assumes a trusted local user, a short checkout path for Unix
 sockets and an editable uv install. The CLI simulates a trusted operator and checks
-explicit seats against local bindings. It has no authenticated transport,
-live forge polling, production grant enforcement or automatic retirement
-of old domain records. A detached process surviving a
+explicit seats against local bindings. The offline mode uses no forge or harness. An enrolled repository
+can opt into GitHub polling. Both modes trust the local OS account. A detached process surviving a
 killed CLI does not prove it survives a harness shutting down its whole
 process group.
 

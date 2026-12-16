@@ -6,7 +6,7 @@ from uuid import UUID, uuid4
 
 import msgspec
 
-from .api import Context
+from .api import Context, Refused
 from .history import History
 from .identity import check_scope
 from .state import read_resource
@@ -16,10 +16,26 @@ from .types import Delivery, Signal
 class Store:
     def __init__(self, directory: Path, decode, history=False):
         self.decode = decode
-        directory.mkdir(mode=0o700, exist_ok=True)
-        self.db = sqlite3.connect(directory / "state.sqlite")
+        self.production = (directory / "managed").exists()
+        if self.production:
+            from .enrollment import inspect
+
+            self.repository, self.node = inspect(directory)
+            self.db = sqlite3.connect(
+                (directory / "state.sqlite").as_uri() + "?mode=rw", uri=True
+            )
+        else:
+            directory.mkdir(mode=0o700, exist_ok=True)
+            self.db = sqlite3.connect(directory / "state.sqlite")
+            if self.db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='enrollment'"
+            ).fetchone():
+                self.db.close()
+                raise Refused("fleet.missing_marker")
         self.history = History(directory / "events.sqlite" if history else None)
         self.history.keep_open = True
+        if self.production:
+            return
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS fact(
                 key TEXT PRIMARY KEY, body BLOB NOT NULL, disputed INTEGER DEFAULT 0);
@@ -33,6 +49,8 @@ class Store:
         self.db.close()
 
     def apply(self, signal: Signal):
+        if self.production:
+            raise Refused("capture.offline_only")
         key = signal.key()
         body = msgspec.json.encode(signal)
         with self.db as db:
@@ -69,21 +87,33 @@ class Store:
         if caller is not None:
             with self.db as db:
                 db.execute("BEGIN")
+                if scope == "@self":
+                    own = "seat/" + caller.seat
+                    self._check(caller, own)
+                    scopes = [own]
+                    row = msgspec.json.decode(read_resource(db, own)[1])
+                    if row["role"] == "coordinator" and row.get("lane"):
+                        scopes.append("lane/" + row["lane"])
+                    return self._pending(*scopes)
                 self._check(caller, scope)
                 return self._pending(scope)
+        if scope == "@self":
+            raise Refused("bound_seat_required")
         return self._pending(scope)
 
-    def _pending(self, scope):
-        row = self.db.execute(
-            """
-            SELECT id, body FROM pending JOIN fact USING(key)
-            WHERE scope=? ORDER BY pending.rowid LIMIT 1
-        """,
-            (scope,),
-        ).fetchone()
+    def _pending(self, *scopes):
+        # Use the ordered scope index even when another lane has a large backlog.
+        rows = (
+            self.db.execute(
+                """SELECT pending.rowid, id, body, scope FROM pending JOIN fact USING(key)
+            WHERE scope=? ORDER BY pending.rowid LIMIT 1""",
+                (scope,),
+            ).fetchone()
+            for scope in scopes
+        )
+        row = min(filter(None, rows), default=None)
         if row:
-            return Delivery(UUID(bytes=row[0]), self.decode(row[1]))
-        return None
+            return Delivery(UUID(bytes=row[1]), self.decode(row[2]), row[3])
 
     def ack(self, scope: str, token: UUID, caller=None):
         with self.db as db:
@@ -103,6 +133,6 @@ class Store:
     def counts(self):
         return dict(
             self.db.execute("""
-            SELECT substr(scope,1,instr(scope,'/')-1), count(*) FROM pending GROUP BY 1
+            SELECT CASE WHEN instr(scope,'/') THEN substr(scope,1,instr(scope,'/')-1) ELSE scope END, count(*) FROM pending GROUP BY 1
         """)
         )

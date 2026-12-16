@@ -7,9 +7,37 @@ import msgspec
 
 from .core.api import Hook, Plugin
 from .core.registry import Config, Registry
-from .plugins import controls, inbox, landing, orders, protocol, rounds, seats
+from .plugins import board as orders
+from .plugins import (
+    controls,
+    decisions,
+    effects,
+    handoff,
+    inbox,
+    landing,
+    protocol,
+    rounds,
+    scheduler,
+    seats,
+    tags,
+    threads,
+    watch,
+)
 
 bundled = (
+    Plugin("t3-threads", "thread", threads.operations, requires=("seat",)),
+    Plugin("github-tags", "tag", tags.operations, requires=("effect", "review")),
+    Plugin("local-handoff", "handoff", handoff.operations, requires=("seat", "inbox")),
+    Plugin(
+        "local-decisions", "decision", decisions.operations, requires=("scheduler",)
+    ),
+    Plugin(
+        "local-scheduler",
+        "scheduler",
+        scheduler.operations,
+        requires=("seat", "control"),
+    ),
+    Plugin("local-effects", "effect", effects.operations, requires=("seat", "control")),
     Plugin("local-protocol", "protocol", protocol.operations, requires=("seat",)),
     Plugin("local-seats", "seat", seats.operations),
     Plugin(
@@ -30,15 +58,20 @@ bundled = (
             Hook("notify-lane", "board.directive.accepted", "required", orders.notify),
         ),
     ),
-    Plugin("local-review", "review", rounds.operations, requires=("seat", "control")),
+    Plugin(
+        "local-review",
+        "review",
+        rounds.operations,
+        requires=("seat", "control", "scheduler", "decision"),
+    ),
     Plugin("local-inbox", "inbox", inbox.operations, requires=("seat",)),
     Plugin(
         "local-landing",
         "landing",
         landing.operations,
-        requires=("seat", "review", "control"),
+        requires=("seat", "review", "control", "scheduler", "decision"),
     ),
-    Plugin("local-watch", "watch", (), services=("watcher",)),
+    Plugin("local-watch", "watch", watch.operations, services=("watcher",)),
 )
 
 

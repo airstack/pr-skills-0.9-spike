@@ -1,0 +1,148 @@
+"""Exercise a real linked Git checkout with no external calls."""
+
+import os
+import subprocess
+import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+
+from click.testing import CliRunner
+
+from aos.cli import cli
+from aos.core.api import Refused
+from aos.core.enrollment import inspect, location
+
+
+class Enrollment(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(self.enterContext(TemporaryDirectory()))
+        self.primary = self.base / "repo"
+        self.primary.mkdir()
+        self.link = self.base / "linked"
+        self.enterContext(
+            patch.dict(
+                os.environ,
+                {
+                    "AOS_HOST_FILE": str(self.base / "host"),
+                    "GIT_CONFIG_GLOBAL": os.devnull,
+                },
+            )
+        )
+        for args in (
+            ("init", "-q"),
+            (
+                "-c",
+                "user.email=ci@example.invalid",
+                "-c",
+                "user.name=ci",
+                "commit",
+                "--allow-empty",
+                "-qm",
+                "init",
+            ),
+            ("worktree", "add", "-qd", str(self.link)),
+        ):
+            subprocess.run(
+                ["git", *args], cwd=self.primary, check=True, capture_output=True
+            )
+        self.enterContext(patch("aos.cli.lookup", return_value="R_123"))
+        self.runner = CliRunner()
+        self.run_cli("host", "enroll")
+
+    def run_cli(self, *args):
+        reply = self.runner.invoke(cli, args)
+        self.assertEqual(reply.exit_code, 0, (reply.output, reply.exception))
+        return reply.output
+
+    def test_share_only_the_enrolled_authority(self):
+        root = location(self.primary)
+        self.assertEqual(location(self.link), root)
+        with self.assertRaisesRegex(Refused, "unenrolled"):
+            inspect(root)
+        self.assertFalse(root.exists())
+        self.run_cli(
+            "--repo-root",
+            str(self.primary),
+            "--operator",
+            "fleet",
+            "init",
+            "--repo",
+            "example/project",
+        )
+        self.assertEqual(inspect(root), ("example/project", "R_123"))
+        meta = self.run_cli(
+            "--repo-root", str(self.link), "--operator", "state", "describe"
+        )
+        self.assertEqual(
+            meta,
+            self.run_cli(
+                "--repo-root", str(self.primary), "--operator", "state", "describe"
+            ),
+        )
+        os.environ["AOS_HOST_FILE"] = str(self.base / "other")
+        self.run_cli("host", "enroll")
+        with self.assertRaisesRegex(Refused, "enrollment_mismatch"):
+            inspect(root)
+        (root / "state.sqlite").unlink()
+        with self.assertRaisesRegex(Refused, "store_missing"):
+            inspect(root)
+        self.assertFalse((root / "state.sqlite").exists())
+
+    def test_managed_watcher_with_offline_forge(self):
+        import json
+
+        from aos.core.watcher import client
+        from tests.integration.support import until
+
+        root = location(self.primary)
+        operator = ["--repo-root", str(self.primary), "--operator"]
+        self.run_cli(*operator, "fleet", "init", "--repo", "example/project")
+        self.run_cli(
+            *operator,
+            "call",
+            "seat.bind",
+            json.dumps(
+                {
+                    "seat": "d",
+                    "execution": "e1",
+                    "identity": "alex",
+                    "role": "director",
+                    "route": "t3:root",
+                    "routing_verified": True,
+                }
+            ),
+        )
+        actor = ["--repo-root", str(self.link), "--as", "d", "e1"]
+        self.assertEqual(json.loads(self.run_cli(*actor, "wait"))["mode"], "manual")
+        self.assertEqual(client.status(root)["state"], "off")
+        (root / "watch.env").write_text(
+            'AOS_UNIFIED_WATCH="yes"\nAOS_WATCH_TIMEOUT=2\n'
+        )
+        gh = self.base / "gh"
+        gh.write_text("""#!/bin/sh
+case "$*" in
+  *graphql*) echo '{"data":{"repository":{"nameWithOwner":"example/project","pullRequests":{"totalCount":0,"pageInfo":{"hasNextPage":false},"nodes":[]}}}}' ;;
+  *repos/example/project*) echo '{"node_id":"R_123","full_name":"example/project"}' ;;
+  *) exit 1 ;;
+esac
+""")
+        gh.chmod(0o700)
+        with patch.dict(
+            os.environ, {"PATH": str(self.base) + os.pathsep + os.environ["PATH"]}
+        ):
+            try:
+                self.assertIsNone(json.loads(self.run_cli(*actor, "wait"))["delivery"])
+                until(lambda: client.status(root)["sources"]["pulls"]["state"] == "ok")
+                status = client.status(root)
+                self.assertEqual(status["sources"]["decisions"]["state"], "ok")
+                self.assertNotEqual(
+                    self.runner.invoke(
+                        cli, [*actor, "service", "watcher", "stop"]
+                    ).exit_code,
+                    0,
+                )
+            finally:
+                if client.status(root)["state"] == "running":
+                    self.run_cli(*operator, "service", "watcher", "stop")
+                    until(lambda: client.status(root)["state"] == "off")

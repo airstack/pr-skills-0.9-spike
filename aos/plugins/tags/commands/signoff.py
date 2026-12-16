@@ -1,0 +1,59 @@
+import click
+
+from aos.core.api import Refused
+from aos.core.context import deliver
+from aos.core.registry import digest
+from aos.plugins.board.github import GitHub
+from aos.plugins.rounds.commands._shared import observed
+from aos.plugins.rounds.github import observe
+
+
+@click.command()
+@observed
+@click.option("--plan", required=True)
+@click.option("--publish", is_flag=True)
+@click.pass_obj
+def signoff(workspace, pr, repo, issues, head, plan, publish):
+    """Publish one verified PR owner signoff at an exact head and plan.
+
+    Example
+      aos --as owner e1 tag signoff 7 --repo example/project --head HEAD --plan ID --issue 42 --publish
+    """
+    if not workspace.managed or not workspace.receiver or not publish:
+        raise click.UsageError("enrolled owner and --publish required")
+    workspace.verify_repository(repo)
+    forge = GitHub(repo)
+    login = forge.api("user")["login"]
+    with workspace.authority() as authority:
+        actor = authority.caller.seat
+        tag = f"<!-- @aos action=signoff skill=pr-owner agent={actor} head={head} plan={plan} v=2 -->"
+        text = f"Review complete at {head}.\n\n{tag}"
+        payload = {
+            "pr": pr,
+            "head": head,
+            "plan": plan,
+            "login": login,
+            "body": digest(text),
+            "evidence": observe(forge, pr, issues, head),
+        }
+        result = authority.provider_call("tag.prepare", payload)
+        if result.exit_code or result.data.get("comment"):
+            return deliver(result)
+        if result.code == "committed":
+            row = forge.post(pr, text)
+        else:
+            rows = [r for r in forge.comments(pr) if r.get("body") == text]
+            if len(rows) != 1:
+                raise Refused("tag.reconcile_destination")
+            row = rows[0]
+        if (
+            row.get("user", {}).get("login") != login
+            or row.get("body") != text
+            or str(row.get("issue_url")).lower()
+            != f"https://api.github.com/repos/{forge.repo}/issues/{pr}"
+        ):
+            raise Refused("tag.unverified_destination")
+        payload["evidence"] = observe(forge, pr, issues, head)
+        deliver(
+            authority.provider_call("tag.confirm", {**payload, "comment": row["id"]})
+        )

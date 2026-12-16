@@ -9,8 +9,18 @@ import msgspec
 from .core.api import Caller, Refused
 from .core.commands import commands as core_commands
 from .core.context import Workspace
+from .core.enrollment import inspect, location
+from .core.identity import OPERATOR
 from .plugins import decode
+from .plugins.board.commands import board
+from .plugins.board.repository import lookup
 from .plugins.capture.commands import commands as capture_commands
+from .plugins.landing.commands import landing
+from .plugins.migration.commands import migration
+from .plugins.rounds.commands import review
+from .plugins.scheduler.commands import scheduler
+from .plugins.tags.commands import tag
+from .plugins.threads.commands import thread
 
 
 @click.group(context_settings={"help_option_names": ["-h", "--help"]})
@@ -33,12 +43,22 @@ from .plugins.capture.commands import commands as capture_commands
     metavar="SEAT EXECUTION",
     help="Use a bound local seat for domain calls. Default is the offline operator.",
 )
+@click.option(
+    "--repo-root",
+    type=click.Path(exists=True, file_okay=False, path_type=Path),
+    help="Use an enrolled Git repository.",
+)
+@click.option(
+    "--operator",
+    is_flag=True,
+    help="Explicit local operator mode for an enrolled repository.",
+)
 @click.pass_context
-def cli(ctx, workspace, history, actor):
+def cli(ctx, workspace, history, actor, repo_root, operator):
     """Explore offline fleet notifications. Commands return JSON.
 
     Global options go before the command. Run COMMAND --help for examples.
-    No command contacts a live fleet or executes a captured command.
+    GitHub board publication requires --publish. Captures are never executed.
 
     \b
     Try it
@@ -55,14 +75,42 @@ def cli(ctx, workspace, history, actor):
 
         return load(raw)
 
-    if actor:
-        caller = msgspec.convert(dict(zip(("seat", "execution"), actor)), Caller)
+    if actor and operator:
+        raise click.UsageError("choose either --operator or --as")
+    caller = (
+        msgspec.convert(dict(zip(("seat", "execution"), actor)), Caller)
+        if actor
+        else OPERATOR
+    )
+    if repo_root is None:
         ctx.obj = Workspace(root, decode, history, registry, caller)
-    else:
-        ctx.obj = Workspace(root, decode, history, registry)
+        return
+    if ctx.get_parameter_source("workspace") == click.core.ParameterSource.COMMANDLINE:
+        raise click.UsageError("choose --workspace or --repo-root")
+    if not operator and not actor:
+        raise click.UsageError("select --as SEAT EXECUTION or --operator")
+    root = location(repo_root)
+    repo = node = None
+    if ctx.invoked_subcommand != "fleet":
+        config = root / "plugins.json"
+        selected = registry(config.read_bytes() if config.exists() else None)
+        repo, node = inspect(root, selected.pin)
+    ctx.obj = Workspace(
+        root, decode, history, registry, caller, True, repo, node, lookup
+    )
 
 
-for command in (*core_commands, *capture_commands):
+for command in (
+    tag,
+    thread,
+    board,
+    scheduler,
+    review,
+    landing,
+    migration,
+    *core_commands,
+    *capture_commands,
+):
     if command.name in cli.commands:
         raise RuntimeError(f"duplicate command {command.name}")
     cli.add_command(command)

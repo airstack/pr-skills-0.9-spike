@@ -8,7 +8,15 @@
     "board": "observed-board",
     "inbox": "local-inbox",
     "landing": "local-landing",
-    "watch": "local-watch"
+    "watch": "local-watch",
+    "effect": "local-effects",
+    "scheduler": "local-scheduler",
+    "decision": "local-decisions",
+    "handoff": "local-handoff",
+    "thread": "t3-threads",
+    "tag": "github-tags"
   },
-  "services": {"watcher": "local-watch"}
+  "services": {
+    "watcher": "local-watch"
+  }
 }

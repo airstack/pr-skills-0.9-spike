@@ -89,6 +89,7 @@ class Operation:
     kind: str = "mutate"
     v: int = 1
     repair: bool = False
+    internal: bool = False
     replay: Literal["receipt", "resource", "verify"] = "receipt"
 
 
@@ -119,14 +120,47 @@ class Plugin:
 class Context:
     """An optimistic read set and staged mutations for one logical operation."""
 
-    def __init__(self, actor: Actor, now_ms: int, read: Callable):
+    def __init__(
+        self, actor: Actor, now_ms: int, read: Callable, scan=None, *, production=False
+    ):
         self.actor = actor
         self.now_ms = now_ms
         self._read = read
+        self._scan = scan
+        self.production = production
+        self.provider = False
+        self.valid_until_ms = None
+        self.ranges = {}
+        self.pending_checks = {}
+        self.read_pending = None
+        self.rotate_scopes = set()
         self.seen = {}
         self._original = {}
         self.changes = {}
         self.wakes = set()
+
+    def pending(self, subject):
+        """Verify absence again at commit before retiring an obligation."""
+        if not self.read_pending:
+            raise Refused("pending_reader_required")
+        if subject not in self.pending_checks:
+            self.pending_checks[subject] = self.read_pending(subject)
+        return self.pending_checks[subject]
+
+    def scan(self, prefix):
+        """Read a namespace and track new/deleted rows for the final writer check."""
+        if not prefix or not prefix.endswith("/") or self._scan is None:
+            raise Refused("invalid_scan")
+        rows = self._scan(prefix)
+        self.ranges[prefix] = max((rev for _, rev, _ in rows), default=0)
+        keys = {key for key in self.changes if key.startswith(prefix)}
+        for key, rev, raw in rows:
+            self.seen.setdefault(key, rev)
+            self._original.setdefault(key, raw)
+            keys.add(key)
+        return {
+            key: item for key in sorted(keys) if (item := self.get(key)) is not None
+        }
 
     def revision(self, key):
         if key not in self.seen:

@@ -26,3 +26,23 @@ class Reconciled(Wire):
     pr: Number
     outcome: Literal["merged", "open"]
     generation: Number
+
+
+class Status(Wire):
+    pr: Number
+    phase: Literal["idle", "queued", "claimed", "uncertain", "landed", "expired"]
+    generation: int
+    plan: Name | None
+    remaining_ms: int
+
+
+class Withdrawn(Wire):
+    pr: Number
+    phase: Literal["withdrawn"]
+
+
+class Publication(Wire):
+    pr: Number
+    generation: Number
+    remaining_ms: Number
+    effect: Name | None

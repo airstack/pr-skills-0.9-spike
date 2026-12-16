@@ -7,6 +7,7 @@ import os
 import signal
 import sqlite3
 from contextlib import closing
+from pathlib import Path
 from time import monotonic
 from uuid import uuid4
 
@@ -15,7 +16,7 @@ import msgspec
 from ..api import Refused
 from ..contracts import WatchRequest
 from ..store import Store
-from .client import VERSION
+from .client import VERSION, socket_path
 
 IDLE = 60
 TICK = 0.2
@@ -43,6 +44,7 @@ class Watcher:
         self.stop = asyncio.Event()
         self.last = monotonic()
         self.version = None
+        self.sources = None
 
     def resolve(self, result):
         for future in self.waits:
@@ -144,6 +146,7 @@ class Watcher:
                 response = {
                     "state": "stopping" if self.stop.is_set() else "running",
                     "waiting": len(self.waits),
+                    "sources": self.sources.status() if self.sources else {},
                 }
             elif req.op == "stop" and req.caller is not None:
                 response = {"error": "operator required"}
@@ -187,6 +190,7 @@ class Watcher:
         async with await asyncio.start_unix_server(
             self.handle, path, limit=4096, backlog=256
         ) as listener:
+            polls = self.sources.start() if self.sources else []
             task = asyncio.create_task(self.observe())
             shutdown = asyncio.create_task(self.stop.wait())
             await asyncio.wait([task, shutdown], return_when=asyncio.FIRST_COMPLETED)
@@ -195,12 +199,14 @@ class Watcher:
             self.resolve(STOPPED)
             if self.clients:
                 await asyncio.wait(list(self.clients), timeout=1.2)
+            for poll in polls:
+                poll.cancel()
             task.cancel()
             shutdown.cancel()
         path.unlink(missing_ok=True)
 
 
-def run(root, decode, owner_fd=None):
+def run(root, decode, owner_fd=None, source_factory=None):
     # A spawned watcher inherits the launcher's exclusive lock across exec.
     # A foreground worker takes the same lock itself.
     lock_path = root / "owner.lock"
@@ -214,4 +220,17 @@ def run(root, decode, owner_fd=None):
             store.db.execute("PRAGMA query_only=ON")
             # Never sleep on the event loop waiting for a writer.
             store.db.execute("PRAGMA busy_timeout=0")
-            asyncio.run(Watcher(store).serve(root / "watch.sock"))
+            watcher = Watcher(store)
+            if store.production:
+                if source_factory is None:
+                    raise ValueError("managed watcher needs a source registry")
+                watcher.sources, release = source_factory(root, watcher.generation)
+
+            async def serve():
+                try:
+                    await watcher.serve(Path(socket_path(root)))
+                finally:
+                    if store.production:
+                        release()
+
+            asyncio.run(serve())

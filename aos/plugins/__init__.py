@@ -4,7 +4,7 @@ import msgspec
 
 from aos.core.types import Notification
 
-from .board import Directive
+from .board.signal import Directive
 from .review import Attestation
 
 Signal = Directive | Attestation | Notification

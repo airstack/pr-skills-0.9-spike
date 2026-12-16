@@ -1,10 +1,10 @@
 """Private SQLite adapter. Only revision checks and indexed updates run under the writer."""
 
 from contextlib import contextmanager
-from time import monotonic
+from time import monotonic, time_ns
 from uuid import uuid4
 
-from .api import encode
+from .api import Refused, encode
 
 
 class Conflict(Exception):
@@ -39,6 +39,22 @@ class State:
     def read(self, key):
         return read_resource(self.db, key)
 
+    def scan(self, prefix):
+        return self.db.execute(
+            "SELECT key,rev,body FROM resource WHERE key>=? AND key<?",
+            (prefix, prefix[:-1] + "0"),
+        ).fetchall()
+
+    def pending(self, subject):
+        prefix = "wake/" + subject
+        return (
+            self.db.execute(
+                "SELECT 1 FROM pending WHERE key>=? AND key<? LIMIT 1",
+                (prefix + "#", prefix + "$"),
+            ).fetchone()
+            is not None
+        )
+
     def receipt(self, key):
         return self.db.execute(
             "SELECT rev,refs,result FROM receipt WHERE key=?", (bytes.fromhex(key),)
@@ -58,6 +74,16 @@ class State:
 
     def commit(self, ctx, key, result, signals, deadline):
         with self.writing(deadline) as db:
+            for subject, present in ctx.pending_checks.items():
+                if self.pending(subject) != present:
+                    raise Conflict
+            for prefix, revision in ctx.ranges.items():
+                current = db.execute(
+                    "SELECT coalesce(max(rev),0) FROM resource WHERE key>=? AND key<?",
+                    (prefix, prefix[:-1] + "0"),
+                ).fetchone()[0]
+                if current != revision:
+                    raise Conflict
             for name, expected in ctx.seen.items():
                 row = db.execute(
                     "SELECT rev FROM resource WHERE key=?", (name,)
@@ -83,6 +109,14 @@ class State:
                 bounds = (start + "#", start + "$")
                 db.execute("DELETE FROM pending WHERE key>=? AND key<?", bounds)
                 db.execute("DELETE FROM fact WHERE key>=? AND key<?", bounds)
+            for scope in ctx.rotate_scopes:
+                rows = db.execute(
+                    "SELECT id FROM pending WHERE scope=?", (scope,)
+                ).fetchall()
+                db.executemany(
+                    "UPDATE pending SET id=? WHERE id=?",
+                    ((uuid4().bytes, token) for (token,) in rows),
+                )
             for token, subject, scope, body in signals:
                 fact = "wake/" + subject + "#" + token.hex
                 db.execute("INSERT INTO fact(key,body) VALUES(?,?)", (fact, body))
@@ -94,6 +128,13 @@ class State:
                     "INSERT INTO receipt VALUES(?,?,?,?)",
                     (bytes.fromhex(key), rev, encode(sorted(ctx.changes)), result),
                 )
+            if (
+                ctx.valid_until_ms is not None
+                and time_ns() // 1_000_000 >= ctx.valid_until_ms
+            ):
+                raise Refused("lease_expired")
+            if monotonic() >= deadline:
+                raise TimeoutError
         return rev
 
     def describe(self):

@@ -1,5 +1,7 @@
 """Explicit release by the holder or local operator."""
 
+from typing import Literal
+
 from aos.core.api import Name, Operation, Refused, Wire
 from aos.core.types import Number
 
@@ -7,6 +9,12 @@ from aos.core.types import Number
 class Control(Wire):
     token: Name
     pr: Number | None = None
+    issue: Number | None = None
+    lane: Name | None = None
+    seat: Name | None = None
+    action: Literal[
+        "all", "commit", "push", "merge", "ready", "launch", "post", "update"
+    ] = "all"
 
 
 class HoldStatus(Wire):
@@ -14,7 +22,34 @@ class HoldStatus(Wire):
 
 
 def target(p):
-    return "control/fleet" if p.pr is None else f"control/pr/{p.pr}"
+    selectors = [
+        f"{key}/{getattr(p, key)}"
+        for key in ("pr", "issue", "lane", "seat")
+        if getattr(p, key) is not None
+    ]
+    if len(selectors) > 1:
+        raise Refused("control.one_scope_required")
+    scope = selectors[0] if selectors else "fleet"
+    return "control/" + scope + ("" if p.action == "all" else "/" + p.action)
+
+
+def guard(ctx, pr=None, issue=None, lane=None, action="write"):
+    seat = ctx.actor.seat
+    current = ctx.get("seat/" + seat) or {}
+    scopes = {"fleet", "seat/" + seat}
+    if current.get("lane"):
+        scopes.add("lane/" + current["lane"])
+    for key, value in (("pr", pr), ("issue", issue), ("lane", lane)):
+        if value is not None:
+            scopes.add(f"{key}/{value}")
+    for scope in sorted(scopes):
+        for suffix in ("", "/" + action):
+            if (ctx.get("control/" + scope + suffix) or {}).get("active"):
+                raise Refused(
+                    "fleet_paused"
+                    if scope == "fleet"
+                    else scope.split("/")[0] + "_held"
+                )
 
 
 def hold(ctx, p):
@@ -39,11 +74,12 @@ def release(ctx, p):
 
 
 def check(ctx, op, params, result):
-    if (ctx.get("control/fleet") or {}).get("active"):
-        raise Refused("fleet_paused")
-    pr = getattr(params, "pr", None)
-    if pr and (ctx.get(f"control/pr/{pr}") or {}).get("active"):
-        raise Refused("pr_held")
+    guard(
+        ctx,
+        pr=getattr(params, "pr", None),
+        lane=getattr(params, "lane", None),
+        action="launch" if op.name == "seat.bind" else "write",
+    )
 
 
 operations = (

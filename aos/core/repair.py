@@ -14,6 +14,7 @@ def preview(authority, request, ctx, result):
         "request": document,
         "pin": authority.state.pin,
         "resources": sorted(ctx.changes),
+        "ranges": ctx.ranges,
         "notifications": [list(wake) for wake in sorted(ctx.wakes)],
         "result": result,
     }
@@ -25,6 +26,7 @@ def verify(plan, pin):
         "request",
         "pin",
         "resources",
+        "ranges",
         "notifications",
         "result",
         "digest",

@@ -19,6 +19,7 @@ class Landing(unittest.TestCase):
             self.ctx.put(
                 f"seat/{actor.seat}",
                 {
+                    "seat": actor.seat,
                     "role": actor.role,
                     "execution": actor.execution,
                     "parent": None if actor == self.director else "d",
@@ -64,12 +65,21 @@ class Landing(unittest.TestCase):
         self.ctx.actor = self.owner
         with self.assertRaisesRegex(Refused, "landing.already_landed"):
             rules.enqueue(self.ctx, inputs.Enqueue(7, HEAD, 42))
-        self.ctx.put("seat/c", {"role": "coordinator", "parent": "d", "active": True})
+        self.ctx.put(
+            "seat/c",
+            {"seat": "c", "role": "coordinator", "parent": "d", "active": True},
+        )
         self.ctx.put("seat/o", {**self.ctx.get("seat/o"), "parent": "c"})
         self.ctx.put("review/8", self.ctx.get("review/7"))
         rules.enqueue(self.ctx, inputs.Enqueue(8, HEAD, 42))
         self.ctx.put(
-            "seat/next", {**self.ctx.get("seat/m"), "active": True, "execution": "new"}
+            "seat/next",
+            {
+                **self.ctx.get("seat/m"),
+                "seat": "next",
+                "active": True,
+                "execution": "new",
+            },
         )
         self.ctx.actor = self.director
         rules.claim(self.ctx, inputs.Claim(8, HEAD, "next", "new", 1))

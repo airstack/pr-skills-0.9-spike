@@ -2,10 +2,11 @@ import click
 import msgspec
 
 from ..watcher import client
+from ..watcher.config import settings
 
 
 @click.command()
-@click.argument("scope")
+@click.argument("scope", required=False)
 @click.option(
     "--timeout",
     type=click.FloatRange(0, 86400),
@@ -18,6 +19,7 @@ from ..watcher import client
 def watch(workspace, scope, timeout):
     """Arm a bounded background wait for a seat, lane or PR.
 
+    Omit SCOPE for your seat and assigned coordinator lane.
     One shared watcher starts automatically. On timeout check the source
     and inspect watcher status. A notification stays pending until ack.
 
@@ -25,6 +27,20 @@ def watch(workspace, scope, timeout):
     Example
       aos watch pr/7 --timeout 30
     """
+    if not scope and not workspace.receiver:
+        raise click.UsageError("provide a scope or bind a seat with --as")
+    scope = scope or "@self"
+    if workspace.managed:
+        cfg = settings(workspace.root)
+        if not cfg.enabled:
+            with workspace.session() as (store, result):
+                result.update(
+                    delivery=store.wait(scope, workspace.receiver),
+                    mode="manual",
+                    next="Check the board, inbox and PRs directly. Unified watch is disabled.",
+                )
+            return
+        timeout = min(timeout, cfg.timeout)
     client.background_wait(
         workspace.root, scope, timeout, msgspec.to_builtins(workspace.receiver)
     )

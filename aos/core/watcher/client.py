@@ -13,10 +13,32 @@ START_LIMIT = 4.0
 IO_LIMIT = 2.0
 
 
+def socket_path(root):
+    import os
+    from hashlib import blake2b
+
+    path = root / "watch.sock"
+    if len(os.fsencode(path)) < 104:
+        return str(path)
+    if sys.platform != "linux":
+        raise OSError("workspace path too long for a local socket")
+    # Resolve a short private directory for Linux paths over sockaddr_un's limit.
+    digest = blake2b(os.fsencode(root.resolve()), digest_size=16).hexdigest()
+    runtime = Path("/tmp") / f"aos-{os.getuid()}-{digest}"
+    runtime.mkdir(mode=0o700, exist_ok=True)
+    if (
+        runtime.is_symlink()
+        or runtime.stat().st_uid != os.getuid()
+        or runtime.stat().st_mode & 0o077
+    ):
+        raise OSError("invalid private socket directory")
+    return str(runtime / "watch.sock")
+
+
 def request(root, op, *, io_limit=IO_LIMIT, **fields):
     with socket.socket(socket.AF_UNIX) as conn:
         conn.settimeout(io_limit)
-        conn.connect(str(root / "watch.sock"))
+        conn.connect(socket_path(root))
         conn.sendall(
             json.dumps({"version": VERSION, "op": op, **fields}).encode() + b"\n"
         )
@@ -41,17 +63,33 @@ def status(root, io_limit=IO_LIMIT):
 
 
 def launch(root, lock):
+    # The worker inherits the reservation immediately, even if we are killed
+    # before it starts listening. Only the worker keeps the lock after return.
+    import os
     import subprocess
     from threading import Thread
 
-    # The worker inherits the reservation immediately, even if we are killed
-    # before it starts listening. Only the worker keeps the lock after return.
+    env = {"LANG": "C.UTF-8"}
+    if (root / "managed").exists():
+        for name in (
+            "HOME",
+            "PATH",
+            "GH_CONFIG_DIR",
+            "XDG_CONFIG_HOME",
+            "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
+        ):
+            if name in os.environ:
+                env[name] = os.environ[name]
+        env["GH_PROMPT_DISABLED"] = "1"
+    if "AOS_HOST_FILE" in os.environ:
+        env["AOS_HOST_FILE"] = os.environ["AOS_HOST_FILE"]
     fd = lock.fileno()
     child = subprocess.Popen(
         [sys.executable, "-I", "-m", "aos.worker", str(root), str(fd)],
         pass_fds=(fd,),
         cwd=Path(__file__).resolve().parents[3],
-        env={"LANG": "C.UTF-8"},
+        env=env,
         start_new_session=True,
         stdin=subprocess.DEVNULL,
         stdout=subprocess.DEVNULL,

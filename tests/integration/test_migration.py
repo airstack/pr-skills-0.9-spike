@@ -1,0 +1,159 @@
+"""Disposable v0.8.5 snapshots. Never open a live repo or use a forge."""
+
+import json
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing
+from pathlib import Path
+
+from aos.core.api import Caller
+from aos.plugins.migration import convert, inspect
+from aos.sdk import connect
+
+
+def fixture(source):
+    rows = {}
+    for name, skill, parent in (
+        ("lead", "pr-director", None),
+        ("ops", "pr-coordinator", "lead"),
+        ("o", "pr-owner", "ops"),
+    ):
+        rows[name] = {
+            "id": name,
+            "skill": skill,
+            "status": "active",
+            "parent": parent,
+            "fleet": "f",
+            "scope": {"issue": 7} if name == "o" else {},
+            "lane": "deploy" if parent else None,
+            "issues": [7] if name == "o" else [],
+            "prs": [],
+            "executions": [
+                {
+                    "id": "e-" + name,
+                    "machine": "m",
+                    "alias": "local",
+                    "repository": "a/b",
+                    "thread": "thread-" + name,
+                }
+            ],
+        }
+    data = {
+        "schema": 1,
+        "fleet": "f",
+        "epoch": 1,
+        "machine": "m",
+        "primary": "local",
+        "repository": "a/b",
+        "roots": {"lead": {"kind": "director", "issues": [], "prs": []}},
+        "seats": rows,
+        "assignments": {
+            "o": {"root": "lead", "terminal": "land", "issues": [7], "prs": []}
+        },
+        "inbox": "paired",
+    }
+    with closing(sqlite3.connect(source / "inbox.sqlite3")) as db:
+        db.executescript("""
+        CREATE TABLE identity(fleet, epoch, token, version);
+        INSERT INTO identity VALUES('f',1,'paired',1);
+        CREATE TABLE message(id INTEGER PRIMARY KEY,scope,target,slot,op,prior,sender,execution,created,body,notify);
+        CREATE TABLE current(id INTEGER PRIMARY KEY,persistent);
+        CREATE TABLE audience(id,seat,pending);
+        CREATE TABLE receipt(id,seat,execution,seen,ack);
+        INSERT INTO message VALUES
+            (1,'lane','deploy','policy','keyed',NULL,'lead','e-lead','t','Private message',0),
+            (2,'seat','o','','event',NULL,'ops','e-ops','t','Event',0),
+            (3,'issue','7','hold.merge','control',NULL,'lead','e-lead','t','Review pending',0);
+        INSERT INTO current VALUES (1,1),(2,0),(3,1);
+        INSERT INTO audience VALUES(2,'o',0);
+        INSERT INTO receipt VALUES (1,'o','e-o','t',NULL),(2,'o','e-o','t','t');
+        """)
+    (source / "fleet.json").write_text(json.dumps(data))
+    (source / "fleet").mkdir()
+    (source / "fleet/director.md").write_text("paused: yes\n## Work\n")
+    return data
+
+
+class Migration(unittest.TestCase):
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.root = Path(temp.name)
+        self.dest = self.root / "converted"
+        self.src = self.root / "copy"
+        self.src.mkdir()
+        self.data = fixture(self.src)
+
+    def save(self):
+        (self.src / "fleet.json").write_text(json.dumps(self.data))
+
+    def test_dry_run_and_rehearsal_preserve_current_obligations(self):
+        def files():
+            return {p: p.read_bytes() for p in self.src.rglob("*") if p.is_file()}
+
+        before = files()
+        result = inspect(self.src)
+        self.assertEqual(result["blockers"], [])
+        self.assertFalse(self.dest.exists())
+        self.assertNotIn("Private message", json.dumps(result))
+        self.assertTrue(result["legacy_pause"])
+        report = convert(self.src, self.dest, result["digest"])
+        self.assertTrue(report["converted"], report)
+        self.assertEqual(files(), before)
+        self.assertEqual(
+            convert(self.src, self.dest, result["digest"])["blockers"],
+            ["migration.existing_destination"],
+        )
+        with connect(self.dest, Caller("o", "e-o")) as owner:
+            self.assertEqual(
+                owner.call("inbox.list", {}).data["items"],
+                [{"message": "m-1", "subject": "imported-keyed", "state": "read"}],
+            )
+            self.assertEqual(
+                owner.call("inbox.read", {"message": "m-1"}).data["body"],
+                "Private message",
+            )
+            self.assertEqual(
+                owner.call("scheduler.status", {"owner": "o"}).data["issues"], [7]
+            )
+        with connect(self.dest) as operator:
+            resources = {
+                row["key"]: row["value"]
+                for row in operator.state.export("", 100)["resources"]
+            }
+            self.assertTrue(resources["control/fleet"]["active"])
+            self.assertTrue(resources["control/issue/7/merge"]["active"])
+            self.assertEqual(resources["fleet/roots"], ["lead"])
+            self.assertEqual(resources["migration/source"]["activation"], "blocked")
+
+    def test_unmatched_inbox_and_inflight_lease_are_not_dropped(self):
+        self.data["inbox"] = "different"
+        self.save()
+        self.assertEqual(inspect(self.src)["blockers"], ["migration.inbox_mismatch"])
+        self.data["inbox"] = "paired"
+        self.data["landing"] = {"lease": {"phase": "offered"}, "queue": [{"pr": 7}]}
+        self.save()
+        report = inspect(self.src)
+        self.assertEqual(report["blockers"], ["landing.queue", "landing.lease"])
+        self.assertFalse(convert(self.src, self.dest, report["digest"])["converted"])
+        self.assertFalse(self.dest.exists())
+        (self.src / "inbox.sqlite3").unlink()
+        self.assertEqual(inspect(self.src)["blockers"], ["migration.missing_inbox"])
+
+    def test_stale_digest_route_collision_and_source_overwrite(self):
+        digest = inspect(self.src)["digest"]
+        self.assertEqual(
+            convert(self.src, self.src / "new", digest)["blockers"],
+            ["migration.in_place"],
+        )
+        self.data["seats"]["ops"]["executions"][0]["thread"] = "thread-lead"
+        self.save()
+        self.assertEqual(
+            convert(self.src, self.dest, digest)["blockers"],
+            ["migration.snapshot_changed"],
+        )
+        self.assertEqual(
+            inspect(self.src)["blockers"], ["seat.receiver_in_use_or_fenced"]
+        )
+        self.assertFalse(self.dest.exists())
