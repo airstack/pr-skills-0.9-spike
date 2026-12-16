@@ -8,10 +8,10 @@ from uuid import UUID
 
 import msgspec
 
-from inspect_capture import records
-
-from .capture import project
-from .store import Store
+from .adapters.capture import project, records
+from .adapters.report import summarize
+from .core.store import Store
+from .plugins import decode
 
 
 def main():
@@ -21,6 +21,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("import").add_argument("path", type=Path)
     commands.add_parser("status")
+    commands.add_parser("inspect").add_argument("path", type=Path)
     wait = commands.add_parser("wait")
     wait.add_argument("scope")
     wait.add_argument("--timeout", type=float, default=0)
@@ -28,11 +29,14 @@ def main():
     ack.add_argument("scope")
     ack.add_argument("id", type=UUID)
     args = parser.parse_args()
+    if args.command == "inspect":
+        print(json.dumps(summarize(records(args.path)), indent=2))
+        return
     if not args.workspace.isalnum():
         parser.error("use an alphanumeric workspace name")
     root = Path(__file__).resolve().parents[1] / "local" / args.workspace
     root.parent.mkdir(exist_ok=True, mode=0o700)
-    with closing(Store(root, args.history)) as store:
+    with closing(Store(root, decode, args.history)) as store:
         result = {}
         if args.command == "import":
             result["changes"] = project(records(args.path), store)
@@ -44,7 +48,11 @@ def main():
             result["result"] = store.ack(args.scope, args.id)
         print(
             json.dumps(
-                dict(**result, pending=store.counts(), history_drops=store.dropped)
+                dict(
+                    **result,
+                    pending=store.counts(),
+                    history_drops=store.history.dropped,
+                )
             )
         )
 

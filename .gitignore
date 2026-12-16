@@ -5,6 +5,6 @@ __pycache__/
 *.sqlite*
 *.db*
 *.jsonl
-!fixtures/synthetic.jsonl
+!tests/fixtures/synthetic.jsonl
 .env*
 local/

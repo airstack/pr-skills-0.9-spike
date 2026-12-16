@@ -1,22 +1,22 @@
 """One offline workspace per fleet and capture window. No access to live state."""
 
 import sqlite3
-from contextlib import closing
 from pathlib import Path
 from time import monotonic, sleep
 from uuid import UUID, uuid4
 
 import msgspec
 
-from .signals import Delivery, Signal, decode
+from .history import History
+from .types import Delivery, Signal
 
 
 class Store:
-    def __init__(self, directory: Path, history=False):
+    def __init__(self, directory: Path, decode, history=False):
+        self.decode = decode
         directory.mkdir(mode=0o700, exist_ok=True)
         self.db = sqlite3.connect(directory / "state.sqlite")
-        self.history = directory / "events.sqlite" if history else None
-        self.dropped = 0
+        self.history = History(directory / "events.sqlite" if history else None)
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS fact(
                 key TEXT PRIMARY KEY, body BLOB NOT NULL, disputed INTEGER DEFAULT 0);
@@ -27,16 +27,6 @@ class Store:
 
     def close(self):
         self.db.close()
-
-    def record(self, event: str, outcome: str):
-        if self.history is None:
-            return
-        try:
-            with closing(sqlite3.connect(self.history, timeout=0)) as log, log:
-                log.execute("CREATE TABLE IF NOT EXISTS event(kind TEXT, outcome TEXT)")
-                log.execute("INSERT INTO event VALUES(?,?)", (event, outcome))
-        except sqlite3.Error:
-            self.dropped += 1
 
     def apply(self, signal: Signal):
         key = signal.key()
@@ -62,7 +52,7 @@ class Store:
                     db.execute("UPDATE fact SET disputed=1 WHERE key=?", (key,))
                     db.execute("DELETE FROM pending WHERE key=?", (key,))
                     outcome = "conflict"
-        self.record(signal.__struct_config__.tag, outcome)
+        self.history.record(signal.__struct_config__.tag, outcome)
         return outcome
 
     def wait(self, scope: str, timeout: float = 0):
@@ -77,7 +67,7 @@ class Store:
                 (scope,),
             ).fetchone()
             if row:
-                return Delivery(UUID(bytes=row[0]), decode(row[1]))
+                return Delivery(UUID(bytes=row[0]), self.decode(row[1]))
             left = deadline - monotonic()
             if left <= 0:
                 return None
@@ -89,7 +79,7 @@ class Store:
                 "DELETE FROM pending WHERE scope=? AND id=?", (scope, token.bytes)
             ).rowcount
         outcome = "acked" if removed else "unchanged"
-        self.record("delivery.ack", outcome)
+        self.history.record("delivery.ack", outcome)
         return outcome
 
     def counts(self):

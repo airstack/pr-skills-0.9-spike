@@ -1,6 +1,8 @@
 import unittest
 
-from inspect_capture import SAMPLE, records, summarize
+from aos.adapters.capture import records
+from aos.adapters.report import summarize
+from tests.fixtures import SAMPLE
 
 
 class Capture(unittest.TestCase):

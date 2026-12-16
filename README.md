@@ -11,8 +11,8 @@ Use uv with Python 3.11–3.14. Run from the repository root.
 
 ```sh
 uv run --frozen python -m unittest -v
-uv run --frozen python inspect_capture.py
-uv run --frozen python -m aos --history import fixtures/synthetic.jsonl
+uv run --frozen python -m aos inspect tests/fixtures/synthetic.jsonl
+uv run --frozen python -m aos --history import tests/fixtures/synthetic.jsonl
 uv run --frozen python -m aos wait pr/7
 ```
 
@@ -32,8 +32,8 @@ fresh experiment. Each workspace lives under the ignored `local/` directory.
 
 ## What works today
 
-[Capture import](aos/capture.py) validates two [signal types](aos/signals.py)
-with msgspec. [Storage](aos/store.py) commits the fact and its pending
+[Capture import](aos/adapters/capture.py) validates two [signal types](aos/plugins/)
+with msgspec. [Storage](aos/core/store.py) commits the fact and its pending
 notification in one transaction in `state.sqlite`. Conflicting observations
 for one key withdraw the pending notification. With `--history`, a separate
 best-effort write records outcomes in `events.sqlite`. Losing that file has
@@ -45,10 +45,9 @@ authorization, retention policy or connection to a live board yet.
 
 ## Working with captures
 
-The default input is the [synthetic example from #296](https://github.com/airstack/pr-skills/blob/439f178440e0f5ce8b73472debb88f2185c0c7c3/docs/cli-shadow-sample.jsonl).
-Recheck that schema against the final release before interpreting an Airship sample.
-For a stopped capture, pass to `inspect_capture.py` the private recorder directory or a JSONL file as the
-only argument. Use one machine, fleet and capture window at a time. Keep real
+The example matches the [v0.8.5 schema and sample](https://github.com/airstack/pr-skills/blob/v0.8.5/docs/cli-shadow.md).
+Use `uv run --frozen python -m aos inspect PATH` with a stopped recorder
+directory or JSONL file. Use one machine, fleet and capture window at a time. Keep real
 captures outside the repo. The upstream recorder owns collection and rotation.
 
 The example has two directives on different lanes, a lane report, one new
@@ -75,7 +74,31 @@ touching the first, a client can run over a JSON pipe without store access,
 and we can explain each refusal, retry and pending obligation. Record what
 worked, what to discard and measured costs before planning the upstream port.
 
+## Where code belongs
+
+| Directory | Responsibility |
+| --- | --- |
+| [aos/core](aos/core/) | Shared contracts, transactional state and disposable history. Keep domain imports out. |
+| [aos/plugins](aos/plugins/) | One module per domain. Define identity, validation and routing here. Register bundled types in the package. |
+| [aos/adapters](aos/adapters/) | Translate external records once for both inspection and import. |
+| [aos/__main__.py](aos/__main__.py) | Parse commands and connect plugins to the store. |
+| [tests/unit](tests/unit/) | Pure rules in memory. No sleeps, subprocesses, files or network. |
+| [tests/integration](tests/integration/) | Exercise boundaries with real SQLite in temporary workspaces and a shared offline fixture. |
+
 ## Test strategy
+
+Run the two suites independently with the same commands as CI.
+
+```sh
+uv run --frozen python -m unittest discover -s tests/unit -t . -v
+uv run --frozen python -m unittest discover -s tests/integration -t . -v
+```
+
+Keep the default loop under one second for unit tests and ten seconds for
+integration tests on a warm checkout. These are development targets. CI
+reports elapsed time per suite. Keep load probes and long experiments
+outside both suites.
+
 
 Keep a fast, deterministic example for each behavior that guides development.
 Add a regression when a design bug is easy to reintroduce. Defer exhaustive
