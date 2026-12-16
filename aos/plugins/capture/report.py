@@ -4,7 +4,7 @@ from collections import Counter
 
 from aos.plugins import Directive
 
-from .capture import parse_change
+from .reader import parse_change
 
 
 def summarize(rows):

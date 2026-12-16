@@ -4,9 +4,9 @@ import unittest
 from contextlib import closing
 from pathlib import Path
 
-from aos.adapters.capture import project, records
 from aos.core.store import Store
 from aos.plugins import decode
+from aos.plugins.capture.reader import project, records
 from tests.fixtures import SAMPLE
 
 

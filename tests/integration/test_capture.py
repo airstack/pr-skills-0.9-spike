@@ -1,7 +1,7 @@
 import unittest
 
-from aos.adapters.capture import records
-from aos.adapters.report import summarize
+from aos.plugins.capture.reader import records
+from aos.plugins.capture.report import summarize
 from tests.fixtures import SAMPLE
 
 

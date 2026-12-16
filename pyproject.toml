@@ -2,9 +2,23 @@
 name = "pr-skills-09-spike"
 version = "0.0.0"
 requires-python = ">=3.11"
-dependencies = ["msgspec==0.23.0"]
+dependencies = [
+    "click==8.5.1",
+    "msgspec==0.23.0",
+]
 
 [dependency-groups]
 dev = [
     "ruff==0.17.7",
 ]
+
+[project.scripts]
+aos = "aos.cli:main"
+
+[build-system]
+requires = ["uv_build>=0.9,<1"]
+build-backend = "uv_build"
+
+[tool.uv.build-backend]
+module-name = "aos"
+module-root = ""
