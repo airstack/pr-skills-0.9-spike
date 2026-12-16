@@ -8,7 +8,7 @@ import msgspec
 from aos.core.api import Name, Operation, Refused, Wire
 from aos.core.identity import OPERATOR
 from aos.core.watcher import client
-from aos.core.watcher.config import settings
+from aos.core.watcher.arming import arm
 
 
 class Generation(Wire):
@@ -64,20 +64,10 @@ class Acked(Wire):
 def wait(authority, request):
     store = authority.store
     receiver = None if authority.caller == OPERATOR else authority.caller
-    if not request.scope and not receiver:
-        raise Refused("bound_seat_required")
-    scope = request.scope or "@self"
-    timeout = request.timeout_ms / 1000
-    if store.production:
-        cfg = settings(store.directory)
-        if not cfg.enabled or store.manual(receiver):
-            return {
-                "delivery": msgspec.to_builtins(store.wait(scope, receiver)),
-                "mode": "manual",
-                "next": "Check the board, inbox and PRs directly.",
-            }
-        timeout = min(timeout, cfg.timeout)
-    reply = client.wait(store.directory, scope, timeout, msgspec.to_builtins(receiver))
+    plan = arm(store, receiver, request.scope, request.timeout_ms / 1000)
+    if plan.immediate is not None:
+        return plan.immediate
+    reply = client.wait(store.directory, plan.scope, plan.timeout, plan.caller)
     return {
         "delivery": reply["delivery"],
         "mode": reply.get("mode", "watch"),

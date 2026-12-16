@@ -189,7 +189,11 @@ esac
             },
         )
         self.assertEqual(message.code, "committed", message)
+        early = director.call("watch.wait", {}).data["delivery"]
         operator.call("control.hold", {"token": "pause"})
+        self.assertEqual(
+            director.call("watch.ack", {"delivery": early["id"]}).code, "delivery_held"
+        )
         control = director.call("watch.wait", {}).data["delivery"]
         self.assertEqual(control["signal"]["reason"], "control.held")
         self.assertEqual(control["epoch"], 1)

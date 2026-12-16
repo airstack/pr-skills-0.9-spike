@@ -1,9 +1,10 @@
 """Derive current work from live assignments, bounded child indexes and dependencies."""
 
+from aos.core.delivery import held_subject, paused
 from aos.plugins.scheduler.evidence import FRESH_MS
 
 from .facts import FACT
-from .timers import held_subject, paused, target
+from .timers import target
 
 
 def live(ctx):

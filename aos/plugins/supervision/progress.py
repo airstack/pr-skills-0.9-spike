@@ -6,7 +6,7 @@ import msgspec
 
 from aos.core.api import Name, Operation, Wire
 
-from .defer import WAITS, exclude
+from .defer import exclude
 from .facts import FACT
 from .timers import CAP_MS, target
 from .work import live, runnable
@@ -101,7 +101,6 @@ def runtime(ctx, write):
             facts[sid],
             settings,
             chain,
-            ctx.revision(WAITS + sid),
         ]
         old = timers.get(key)
         if not old or old["stamp"] != stamp:

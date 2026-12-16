@@ -1,15 +1,12 @@
 """Escalate the oldest eligible delivery per scope. No scans of historical activity."""
 
+from aos.core.delivery import held_subject, paused
 from aos.core.identity import ancestors
 
 GRACE_MS = 120_000
 CAP_MS = 86_400_000
 CLOCK = "supervision/clock/"
 ALERT = "supervision/alert/"
-
-
-def paused(ctx, scope):
-    return bool((ctx.get("control/" + scope) or {}).get("active"))
 
 
 def manual(ctx, row):
@@ -50,22 +47,6 @@ def target(ctx, scope):
         and not (r.get("lane") and paused(ctx, "lane/" + r["lane"]))
     ]
     return bool(held), eligible
-
-
-def held_subject(ctx, subject):
-    kind, _, tail = subject.partition("/")
-    if kind == "decision":
-        record = ctx.get(subject) or {}
-        return any(
-            record.get(k) and held_subject(ctx, f"{k}/{record[k]}")
-            for k in ("pr", "issue")
-        )
-    if kind in ("review", "classification") or subject.startswith("scheduler/change/"):
-        kind, tail = "pr", subject.split("/")[2 if kind == "scheduler" else 1]
-    if kind not in ("pr", "issue"):
-        return False
-    number = tail.split("/")[0]
-    return bool(ctx.get(f"freeze-{kind}/{number}") or paused(ctx, f"{kind}/{number}"))
 
 
 def alerts(ctx, scope, clock, now):
@@ -118,7 +99,7 @@ def evaluate(ctx, *, write):
         ready = (
             []
             if disabled or fleet_hold or blocked
-            else [r for r in rows if not held_subject(ctx, r["subject"])]
+            else [r for r in rows if not held_subject(ctx, r["subject"], r["reason"])]
         )
         pending += len(ready)
         held += len(rows) - len(ready)

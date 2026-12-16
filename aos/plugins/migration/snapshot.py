@@ -10,6 +10,8 @@ from pathlib import Path
 
 from aos.core.api import Refused
 
+from .landing import preview
+
 
 def require(condition, code):
     if not condition:
@@ -135,9 +137,24 @@ def report(snapshot):
     blockers = []
     pending = data.get("landing", {})
     require(isinstance(pending, dict), "landing_invalid")
+    recheck = []
+    reason = None
+    if pending and (
+        not isinstance(pending.get("queue"), list)
+        or ("lease" in pending and not pending["lease"])
+        or (not pending.get("queue") and pending.get("skipped"))
+    ):
+        blockers.append("landing.invalid")
     if pending.get("queue"):
-        blockers.append("landing.queue")
-    if pending.get("lease"):
+        try:
+            recheck = preview(snapshot)
+        except Refused as exc:
+            reason = str(exc)
+        except (KeyError, TypeError, ValueError, IndexError, AttributeError):
+            reason = "landing.incomplete_evidence"
+        if not recheck:
+            blockers.append("landing.queue")
+    if pending.get("lease") and not recheck:
         blockers.append("landing.lease")
     if any(
         row["state"] not in ("done", "absent")
@@ -154,7 +171,7 @@ def report(snapshot):
     if any(row["status"] == "assigned" for row in data["seats"].values()):
         blockers.append("seats.unstarted")
     for kind in ("reviews", "classifications", "referrals", "handoffs"):
-        if data.get(kind):
+        if data.get(kind) and not (recheck and kind in ("reviews", "classifications")):
             blockers.append(kind + ".requires_reconciliation")
     # State outside the two stores must have its own disposition before activation.
     leftovers = [
@@ -179,6 +196,8 @@ def report(snapshot):
         "messages": sum(m["op"] != "control" for m in snapshot.mail),
         "controls": sum(m["op"] == "control" for m in snapshot.mail),
         "legacy_pause": snapshot.legacy_pause,
+        "recheck_queued": recheck,
+        "landing_blocker": reason,
         "blockers": blockers,
         "activation_blockers": [
             "offline_rehearsal_only",

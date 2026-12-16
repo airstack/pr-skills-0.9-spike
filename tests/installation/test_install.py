@@ -8,6 +8,9 @@ import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
+from aos.core.watcher import client
+from tests.integration.support import until
+
 
 class Distribution(unittest.TestCase):
     def test_one_prepared_runtime_across_linked_checkouts(self):
@@ -136,6 +139,85 @@ esac
             json.loads(run(linked, launcher, "--operator", "telemetry", "status")),
             snapshot,
         )
+        root = repo / ".git/aos"
+        (root / "watch.env").write_text("AOS_UNIFIED_WATCH=yes\nAOS_WATCH_TIMEOUT=5\n")
+        seat = {"AOS_SEAT": "ops", "AOS_EXECUTION": "e2"}
+        run(
+            repo,
+            launcher,
+            "call",
+            "seat.bind",
+            json.dumps(
+                {
+                    "seat": "ops",
+                    "execution": "e2",
+                    "identity": "jo",
+                    "role": "coordinator",
+                    "parent": "lead",
+                    "lane": "deploy",
+                    "routing_verified": True,
+                    "route": "t3:ops",
+                }
+            ),
+            **actor,
+        )
+
+        def stop():
+            if client.status(root)["state"] != "off":
+                run(repo, launcher, "--operator", "service", "watcher", "stop")
+                until(lambda: client.status(root)["state"] == "off")
+
+        try:
+            with subprocess.Popen(
+                [launcher, "watch"],
+                cwd=linked,
+                env={**env, **seat},
+                text=True,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            ) as waiter:
+                try:
+                    until(lambda: client.status(root).get("waiting") == 1)
+                    run(
+                        repo,
+                        launcher,
+                        "inbox",
+                        "send",
+                        "note7",
+                        "--target",
+                        "seat/ops",
+                        "--subject",
+                        "followup",
+                        **actor,
+                    )
+                    out, err = waiter.communicate(timeout=7)
+                    self.assertEqual(waiter.returncode, 0, err)
+                    delivery = json.loads(out)["delivery"]
+                    self.assertIn("5s", err)
+                finally:
+                    if waiter.poll() is None:
+                        waiter.kill()
+            stop()
+            # A fresh service and a different checkout must return the same obligation.
+            self.assertEqual(
+                json.loads(run(repo, launcher, "watch", "--timeout", "0", **seat))[
+                    "delivery"
+                ],
+                delivery,
+            )
+            run(repo, launcher, "ack", delivery["id"], code=1, **actor)
+            run(linked, launcher, "ack", delivery["id"], **seat)
+            self.assertIsNone(
+                json.loads(run(linked, launcher, "wait", **seat))["delivery"]
+            )
+            self.assertEqual(
+                json.loads(run(linked, launcher, "inbox", "read", "note7", **seat))[
+                    "data"
+                ]["subject"],
+                "followup",
+            )
+        finally:
+            stop()
         run(linked, launcher, "state", "export", code=2)
         run(linked, launcher, "--operator", "state", "export", code=2, **actor)
         run(linked, launcher, "--as", "lead", "d1", "state", "export", code=2)

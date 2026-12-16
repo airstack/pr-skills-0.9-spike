@@ -7,6 +7,7 @@ from uuid import UUID, uuid4
 import msgspec
 
 from .api import Context, Refused
+from .delivery import held_subject
 from .history import History
 from .identity import check_scope
 from .state import read_resource
@@ -142,24 +143,35 @@ class Store:
         return self._pending(scope)
 
     def _pending(self, *scopes, paused=False):
-        # Use the ordered scope index even when another lane has a large backlog.
-        rows = (
-            self.db.execute(
-                """SELECT pending.rowid, id, body, scope FROM pending JOIN fact USING(key)
-            WHERE scope=? AND (?=0 OR key GLOB 'wake/control/*' OR key GLOB 'wake/handoff/*')
-            ORDER BY pending.rowid LIMIT 1""",
+        # Stop at the first eligible row per scope. A held PR does not block
+        # later mail, and its token becomes visible again after release.
+        ctx = Context(None, 0, lambda key: read_resource(self.db, key))
+
+        def first(scope):
+            for seq, token, raw in self.db.execute(
+                """SELECT pending.rowid, id, body FROM pending JOIN fact USING(key)
+                WHERE scope=? AND (?=0 OR key GLOB 'wake/control/*' OR key GLOB 'wake/handoff/*')
+                ORDER BY pending.rowid""",
                 (scope, paused),
-            ).fetchone()
-            for scope in scopes
-        )
-        row = min(filter(None, rows), default=None)
+            ):
+                signal = self.decode(raw)
+                if self.production and held_subject(ctx, signal.subject, signal.reason):
+                    continue
+                return seq, token, signal, scope
+
+        row = min(filter(None, map(first, scopes)), default=None)
         if row:
-            signal = self.decode(row[2])
+            _, token, signal, scope = row
             if self.production:
                 epoch = self.db.execute("SELECT epoch FROM authority").fetchone()[0]
-                rev, _ = read_resource(self.db, signal.subject)
-                return Delivery(UUID(bytes=row[1]), signal, row[3], epoch, rev)
-            return Delivery(UUID(bytes=row[1]), signal, row[3])
+                return Delivery(
+                    UUID(bytes=token),
+                    signal,
+                    scope,
+                    epoch,
+                    ctx.revision(signal.subject),
+                )
+            return Delivery(UUID(bytes=token), signal, scope)
 
     def ack(self, scope: str, token: UUID, caller=None):
         with self.db as db:
@@ -182,6 +194,19 @@ class Store:
                 scope = row[0]
             if caller is not None:
                 self._check(caller, scope)
+            if self.production:
+                item = db.execute(
+                    "SELECT body FROM pending JOIN fact USING(key) WHERE id=? AND scope=?",
+                    (token.bytes, scope),
+                ).fetchone()
+                if item:
+                    signal = self.decode(item[0])
+                    ctx = Context(None, 0, lambda key: read_resource(db, key))
+                    if held_subject(ctx, signal.subject, signal.reason) or (
+                        self.paused(caller)
+                        and not signal.subject.startswith(("control/", "handoff/"))
+                    ):
+                        raise Refused("delivery_held")
             removed = db.execute(
                 "DELETE FROM pending WHERE scope=? AND id=? RETURNING key",
                 (scope, token.bytes),

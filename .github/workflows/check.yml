@@ -29,3 +29,5 @@ jobs:
         run: uv run --frozen python -m unittest discover -s tests/unit -t . -v
       - name: Integration
         run: uv run --frozen python -m unittest discover -s tests/integration -t . -v
+      - name: Installed launcher
+        run: uv run --frozen python -m unittest discover -s tests/installation -t . -v

@@ -1,8 +1,6 @@
 import click
-import msgspec
 
-from ..watcher import client
-from ..watcher.config import settings
+from ._wait import run
 
 
 @click.command()
@@ -27,29 +25,4 @@ def watch(workspace, scope, timeout):
     Example
       aos watch pr/7 --timeout 30
     """
-    if not scope and not workspace.receiver:
-        raise click.UsageError("provide a scope or bind a seat with --as")
-    scope = scope or "@self"
-    if workspace.managed:
-        cfg = settings(workspace.root)
-        with workspace.authority() as authority:
-            manual = authority.store.manual(workspace.receiver)
-        if not cfg.enabled or manual:
-            with workspace.session() as (store, result):
-                result.update(
-                    delivery=store.wait(scope, workspace.receiver),
-                    mode="manual",
-                    next="Check the board, inbox and PRs directly. Unified watch is disabled.",
-                )
-            return
-        timeout = min(timeout, cfg.timeout)
-        click.echo(
-            f"Experimental watch armed for up to {timeout:g}s. On timeout check "
-            "the inbox, board and PRs. Run aos service watcher status for diagnostics "
-            "or aos watch-mode manual to opt out.",
-            err=True,
-        )
-
-    client.background_wait(
-        workspace.root, scope, timeout, msgspec.to_builtins(workspace.receiver)
-    )
+    return run(workspace, scope, timeout, background=True)

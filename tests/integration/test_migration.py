@@ -220,3 +220,133 @@ class Migration(unittest.TestCase):
         with self.assertRaisesRegex(Refused, "backup_changed"):
             fence.rollback()
         self.assertEqual((self.src / "fleet.json").read_bytes(), fence.marker("staged"))
+
+    def queue(self):
+        self.data["seats"]["o"]["prs"] = [9]
+        self.data["assignments"]["o"]["prs"] = [9]
+        row = {
+            "pr": 9,
+            "head": "a" * 40,
+            "issues": [7],
+            "lane": "deploy",
+            "root": "lead",
+            "owner": "o",
+            "after": [],
+        }
+        offer = {
+            "phase": "offered",
+            "until": 1,
+            "revision": 1,
+            "generation": "g",
+            "receiver": "e-lead",
+            "head": row["head"],
+            "root": "lead",
+            "pr": 9,
+        }
+        self.data["landing"] = {
+            "queue": [row],
+            "lease": offer,
+            "skipped": [],
+            "revision": 1,
+        }
+        minimum = {"level": "reports", "reads": 0, "cold": 0}
+        self.data["classifications"] = {
+            "9": {**minimum, "execution": "e-lead", "revision": "c" * 64, "owner": "o"}
+        }
+        self.data["reviews"] = {
+            "9": {
+                "revision": "c" * 64,
+                "owner": "o",
+                "pr": 9,
+                "head": row["head"],
+                "issues": [7],
+                "id": "review-9",
+                "policy": "d" * 64,
+                "minimum": {**minimum, "restricted": False},
+                "editorSeats": [],
+                "editors": [],
+                "readers": [],
+                "cold": [],
+                "prior": [],
+                "results": {},
+                "package": None,
+                "coldPackage": None,
+            }
+        }
+        with closing(sqlite3.connect(self.src / "inbox.sqlite3")) as db:
+            db.executescript("""
+            INSERT INTO message VALUES
+               (4,'fleet','*','pause','control',NULL,'lead','e-lead','t','Cutover',0),
+               (5,'pr','9','hold.merge','control',NULL,'lead','e-lead','t','Hold PR',0);
+            INSERT INTO current VALUES(4,1),(5,1);
+            """)
+        self.save()
+
+    def test_queue_is_replaced_only_with_explicit_consent_and_no_grant(self):
+        self.queue()
+        plan = inspect(self.src)
+        self.assertEqual(plan["blockers"], [])
+        self.assertEqual(
+            plan["recheck_queued"],
+            [{"pr": 9, "issue": 7, "head": "a" * 40, "owner": "o", "root": "lead"}],
+        )
+        self.assertEqual(
+            convert(self.src, self.dest, plan["digest"])["blockers"],
+            ["migration.recheck_ack_required"],
+        )
+        self.assertFalse(self.dest.exists())
+        result = convert(self.src, self.dest, plan["digest"], recheck_queued=True)
+        self.assertTrue(result["converted"], result)
+        with connect(self.dest, Caller("o", "e-o")) as sdk:
+            for key in (
+                "landing/lease",
+                "landing/pr/9",
+                "review/9",
+                "classification/9",
+            ):
+                self.assertFalse(sdk.state.read(key)[1], key)
+            for key in ("control/fleet", "control/pr/9/merge", "control/issue/7/merge"):
+                self.assertTrue(json.loads(sdk.state.read(key)[1])["active"])
+            self.assertEqual(
+                sdk.call("scheduler.status", {"owner": "o"}).data["prs"], [9]
+            )
+            task = sdk.call("inbox.read", {"message": "recheck-9"}).data
+            self.assertEqual(task["subject"], "landing.recheck")
+            self.assertIn("a" * 40, task["body"])
+        self.assertEqual(inspect(self.src), plan)
+
+    def test_unproven_queue_blocks_even_if_conversion_was_acknowledged(self):
+        self.queue()
+        pending = self.data["landing"]
+        for target, key, value in (
+            (pending["lease"], "phase", "active"),
+            (pending["lease"], "merger", "unexpected"),
+            (pending["lease"], "receiver", "old-exec"),
+            (pending["queue"][0], "after", [8]),
+            (self.data["reviews"]["9"], "head", "b" * 40),
+            (self.data["reviews"]["9"], "results", {"seat": "BLOCKS"}),
+            (self.data["classifications"]["9"], "reads", 1),
+        ):
+            with self.subTest(key=key), patch.dict(target, {key: value}):
+                self.save()
+                plan = inspect(self.src)
+                self.assertIn("landing.queue", plan["blockers"])
+                self.assertTrue(plan["landing_blocker"])
+                self.assertFalse(
+                    convert(self.src, self.dest, plan["digest"], recheck_queued=True)[
+                        "converted"
+                    ]
+                )
+        self.save()
+        with closing(sqlite3.connect(self.src / "inbox.sqlite3")) as db:
+            with db:
+                db.execute("DELETE FROM current WHERE id=5")
+            self.assertEqual(
+                inspect(self.src)["landing_blocker"], "landing.merge_hold_required"
+            )
+            with db:
+                db.execute("DELETE FROM current WHERE id=4")
+            self.assertEqual(
+                inspect(self.src)["landing_blocker"], "landing.pause_required"
+            )
+        self.assertFalse(self.dest.exists())

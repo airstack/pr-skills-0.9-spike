@@ -11,7 +11,7 @@ from .restore import restore
 from .snapshot import fingerprint, load, report, require
 
 
-def rehearse(source, destination=None, expected=None):
+def rehearse(source, destination=None, expected=None, *, recheck_queued=False):
     result = {
         "converted": False,
         "blockers": [],
@@ -29,6 +29,8 @@ def rehearse(source, destination=None, expected=None):
             require(
                 not destination.resolve().is_relative_to(source.resolve()), "in_place"
             )
+        if result["recheck_queued"] and destination is not None:
+            require(recheck_queued is True, "recheck_ack_required")
         if result["blockers"]:
             return result
         parent = None
@@ -67,5 +69,5 @@ def inspect(source):
     return rehearse(source)
 
 
-def convert(source, destination, expected):
-    return rehearse(source, destination, expected)
+def convert(source, destination, expected, *, recheck_queued=False):
+    return rehearse(source, destination, expected, recheck_queued=recheck_queued)

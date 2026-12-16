@@ -44,7 +44,9 @@ from aos.plugins.migration import convert
 from aos.sdk import connect
 src,dst = map(Path,sys.argv[1:3])
 digest,pin,seat,execution=sys.argv[3:]
-report=convert(src,dst,digest)
+if convert(src,dst,digest)["blockers"]!=["migration.recheck_ack_required"] or dst.exists():
+    sys.exit("queue converted without operator consent")
+report=convert(src,dst,digest,recheck_queued=True)
 if report["blockers"] or not report["converted"]:
     sys.exit(str(report["blockers"]))
 with connect(dst,Caller(seat,execution)) as sdk:
@@ -58,6 +60,29 @@ with connect(dst,Caller(seat,execution)) as sdk:
         sys.exit("missing mail")
     if value("migration/source")["activation"] != "blocked":
         sys.exit("detached state activated")
+# Prove releasing the fleet pause alone does not clear the PR hold. Exercise
+# this only in the detached copy. The promoted fixture stays paused throughout.
+item=report["recheck_queued"][0]
+pr=item["pr"]
+with connect(dst) as op:
+    pause=json.loads(op.state.read("control/fleet")[1])
+    hold=json.loads(op.state.read("control/pr/7/merge")[1])
+    if op.call("control.release",{"token":pause["token"]}).exit_code:
+        sys.exit("cannot release fleet pause in copy")
+    if op.call("scheduler.observe",dict(pr=pr,branch="docs",issues=[item["issue"]],head=item["head"],state="open",generation=1)).exit_code:
+        sys.exit("cannot supply fresh fixture PR evidence")
+    owner=item["owner"]
+    eid=json.loads(op.state.read("seat/"+owner)[1])["execution"]
+    with connect(dst,Caller(owner,eid)) as sdk:
+        params={"pr":pr,"head":item["head"],"issue":item["issue"]}
+        result=sdk.call("landing.enqueue",params)
+        if result.code!="pr_held":
+            sys.exit("expected hold, got "+result.code)
+        if op.call("control.release",{"token":hold["token"],"pr":pr,"action":"merge"}).exit_code:
+            sys.exit("cannot release hold in copy")
+        result=sdk.call("landing.enqueue",params)
+        if result.code!="landing.review_required":
+            sys.exit("expected fresh review, got "+result.code)
 print(json.dumps({"seats":report["seats"], "controls":report["controls"], "messages":report["messages"]}))
 """
 
@@ -74,9 +99,16 @@ digest,pin=sys.argv[4:6]
 receivers=json.loads(sys.argv[6])
 node=lookup("example/project")
 fence=Fence(source,backup,authority,digest,pin)
-def activate(successors):
+def activate(successors,ack=True):
     return promote(fence,checkout=Path.cwd(),repository="example/project",node="R_123",
-                   verified_node=node,successors=successors)
+                   verified_node=node,successors=successors,recheck_queued=ack)
+try:
+    activate(receivers,False)
+except Refused as exc:
+    if str(exc)!="migration.recheck_ack_required" or authority.exists():
+        raise
+else:
+    sys.exit("activation without queue consent")
 try:
     activate({})
 except Refused as exc:
@@ -132,6 +164,7 @@ class Trial:
             "GIT_CONFIG_NOSYSTEM": "1",
             "GIT_ALLOW_PROTOCOL": "file",
             "GIT_TERMINAL_PROMPT": "0",
+            "GH_REPO": "example/project",
             "AOS_RUNTIME": "claude",
             "AOS_T3": "1",
             "AOS_TELEMETRY": "off",
@@ -142,6 +175,12 @@ class Trial:
         gh = root / "gh"
         gh.write_text("""#!/bin/sh
 case "$*" in
+"api graphql"*) echo '{"data":{"repository":{"pullRequests":{"nodes":[{"number":7,"title":"queued","isDraft":false,"labels":{"nodes":[]},"body":"Review depth: reports","createdAt":"2026-01-01","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","headRefName":"docs","baseRefName":"main"}],"pageInfo":{"hasNextPage":false,"endCursor":null}}}}}' ;;
+"issue view 42 "*) echo '{"labels":[]}' ;;
+"repo view"*) echo 'example/project' ;;
+"pr view 7 "*--jq*) echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
+"pr view 7 "*) echo '{"number":7,"state":"OPEN","headRefOid":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","baseRefOid":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","changedFiles":1,"body":"Review depth: reports","labels":[]}' ;;
+*"repos/example/project/pulls/7/files"*) echo '[[{"filename":"docs/guide.md","changes":3}]]' ;;
 *repos/example/project*) echo '{"node_id":"R_123","full_name":"example/project"}' ;;
 *) exit 1 ;;
 esac
@@ -185,6 +224,11 @@ esac
         protocol = self.primary / ".agents/skills/pr-protocol"
         shutil.copy2(protocol / "tools/aos.py", self.primary / LAUNCH)
         shutil.copy2(protocol / "tests/fixture.pr-skills.env", config / "pr-skills.env")
+        shutil.copytree(protocol / "references/templates", config.parent / "policy")
+        with (config.parent / "policy/docs-only-prs.md").open("a") as policy:
+            policy.write(
+                "\nFixture: a reports-only documentation PR needs no reader.\n"
+            )
         (self.primary / HOME / ".gitignore").write_text("/state/\n")
         for args in (
             ("init", "-q"),
@@ -233,6 +277,56 @@ esac
         )
         lane = lane.strip()
         self.lane = self.bind(self.stale, "pr-coordinator", lane)
+        assigned = (
+            self.run(
+                self.stale,
+                LAUNCH,
+                "seats",
+                "assign",
+                "pr-owner",
+                "--parent",
+                lane,
+                "--request",
+                "owner",
+                "--pr",
+                "7",
+                "--issue",
+                "42",
+                "--terminal",
+                "land",
+                actor=self.lane,
+            )
+            .decode()
+            .split("|")[1]
+            .strip()
+        )
+        self.owner = self.bind(self.stale, "pr-owner", assigned)
+        head = ("--pr", "7", "--head", "a" * 40)
+        self.run(
+            self.primary,
+            LAUNCH,
+            "review",
+            "classify",
+            *head,
+            "--class",
+            "reports",
+            "--reads",
+            "0",
+            "--cold",
+            "0",
+            actor=self.director,
+        )
+        self.run(self.stale, LAUNCH, "review", "plan", *head, actor=self.owner)
+        queued = self.run(
+            self.stale,
+            sys.executable,
+            SCRIPTS + "/board.py",
+            "landing",
+            "enqueue",
+            *head,
+            actor=self.owner,
+        )
+        require(b"WAKE|" in queued, "unclaimed offer missing")
         self.run(
             self.primary,
             LAUNCH,
@@ -266,7 +360,7 @@ esac
         )
         shutil.copytree(self.source, self.backup)
         print(
-            "PASS v0.8.5 launcher, director, linked coordinator, message, merge hold and fleet pause"
+            "PASS v0.8.5 launcher, director, linked coordinator and owner, unclaimed landing, message, merge hold and fleet pause"
         )
 
     def bind(self, cwd, role, seat):
@@ -280,6 +374,7 @@ esac
     def check_stale(self):
         for command in (
             (LAUNCH, "seats", "end", "--seat", self.lane["AOS_AGENT"]),
+            (sys.executable, SCRIPTS + "/board.py", "landing", "select"),
             (
                 sys.executable,
                 SCRIPTS + "/aos-message.py",
@@ -309,6 +404,26 @@ esac
         )
         before = inspect(self.backup)
         require(not before["blockers"], str(before["blockers"]))
+        require(
+            before["recheck_queued"]
+            == [
+                {
+                    "pr": 7,
+                    "head": "a" * 40,
+                    "owner": self.owner["AOS_AGENT"],
+                    "root": self.director["AOS_AGENT"],
+                    "issue": 42,
+                }
+            ],
+            "incomplete queue preview",
+        )
+        require(
+            json.loads((self.backup / "fleet.json").read_bytes())["landing"]["lease"][
+                "phase"
+            ]
+            == "offered",
+            "missing old offer",
+        )
         fence = Fence(self.source, self.backup, self.authority, before["digest"], pin)
         for phase in ("rollback", "seal"):
             fence.prepare(receivers_stopped=True)
@@ -386,12 +501,14 @@ esac
                     )
                 )
                 require(
-                    counts == {"seats": 2, "messages": 1, "controls": 2},
+                    counts == {"seats": 3, "messages": 1, "controls": 2},
                     "conversion counts",
                 )
                 self.check_stale()
                 self.refuse_init()
-                print("PASS installed candidate conversion and guarded bootstrap")
+                print(
+                    "PASS installed conversion requires consent, resume retains PR hold and releasing it requires fresh review"
+                )
                 self.promote(python, fence)
 
     def refuse_init(self):
@@ -412,7 +529,11 @@ esac
 
     def promote(self, python, fence):
         receivers = {}
-        for name, actor in (("lead", self.director), ("lane", self.lane)):
+        for name, actor in (
+            ("lead", self.director),
+            ("lane", self.lane),
+            ("owner", self.owner),
+        ):
             receivers[actor["AOS_AGENT"]] = {
                 "previous": actor["AOS_EXECUTION"],
                 "execution": "new-" + name,
@@ -461,6 +582,25 @@ esac
             "missing controls",
         )
         require(current["migration/source"]["activation"] == "paused", "wrong phase")
+        owner = self.owner["AOS_AGENT"]
+        require(
+            current["assignment/" + owner]["prs"] == [7]
+            and current["reservation/pr/7"]["owner"] == owner
+            and current["reservation/issue/42"]["owner"] == owner,
+            "assignment changed",
+        )
+        require(
+            not any(
+                k.startswith(("landing/", "review/", "classification/"))
+                for k in current
+            ),
+            "old approval or landing transferred",
+        )
+        require(
+            current["inbox-to/" + owner + "/recheck-7"]
+            == {"execution": "new-owner", "state": "pending"},
+            "missing recheck for new owner",
+        )
         for key in ("aos", package.ADAPTER, "runtime.lock", "runtime.sha256"):
             shutil.copy2(self.primary / HOME / key, self.stale / HOME / key)
         shutil.copytree(self.primary / HOME / "runtime", self.stale / HOME / "runtime")
@@ -469,6 +609,24 @@ esac
             self.run(self.stale, LAUNCH, "call", "inbox.list", "{}", actor=actor)
         )
         require(linked["data"] == mail["data"], "inconsistent shared mail")
+        task = json.loads(
+            self.run(
+                self.stale,
+                LAUNCH,
+                "call",
+                "inbox.read",
+                json.dumps({"message": "recheck-7"}),
+                actor={"AOS_SEAT": owner, "AOS_EXECUTION": "new-owner"},
+            )
+        )
+        require(
+            task["data"]["subject"] == "landing.recheck"
+            and "a" * 40 in task["data"]["body"],
+            "queue evidence missing",
+        )
+        print(
+            "PASS original assignment retained, offer and approval invalidated, re-review delivered to fresh linked owner"
+        )
         print(
             "PASS interrupted promotion, exact retry, old executions fenced, paused seats and pending mail preserved"
         )

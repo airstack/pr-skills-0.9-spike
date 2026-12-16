@@ -36,6 +36,15 @@ def verify_files(directory, executions):
             not path.is_symlink()
             and (
                 name in allowed
+                or (name == "board" and path.is_dir())
+                or (
+                    name == "board/lock" and path.is_file() and path.stat().st_size == 0
+                )
+                or (
+                    name == ".gitignore"
+                    and path.is_file()
+                    and path.read_bytes() == b"*\n"
+                )
                 or (name in hints and path.is_file() and path.stat().st_size == 0)
             ),
             "unresolved_external_store",
@@ -43,7 +52,7 @@ def verify_files(directory, executions):
 
 
 def validate(fence, snapshot):
-    # Scope the first rehearsal to a quiescent director and lane supervisors.
+    # Only a validated queue can add assigned owners to the supervisor tree.
     data = snapshot.fleet
     allowed = {
         "aliases",
@@ -60,8 +69,11 @@ def validate(fence, snapshot):
         "schema",
         "seats",
     }
+    plan = report(snapshot)
+    if plan["recheck_queued"]:
+        allowed.update({"landing", "reviews", "classifications", "assignments"})
     require(
-        not report(snapshot)["blockers"] and snapshot.digest == fence.digest,
+        not plan["blockers"] and snapshot.digest == fence.digest,
         "snapshot_changed",
     )
     require(
@@ -77,10 +89,15 @@ def validate(fence, snapshot):
     )
     ids = set()
     for row in data["seats"].values():
+        owner = row["id"] in data.get("assignments", {})
         require(
-            row["skill"] in ("pr-director", "pr-coordinator")
+            (
+                row["skill"] == "pr-owner"
+                if owner
+                else row["skill"] in ("pr-director", "pr-coordinator")
+            )
             and row["status"] == "active"
-            and not (row["prs"] or row["issues"])
+            and (owner or not (row["prs"] or row["issues"]))
             and len(row["executions"]) == 1
             and row["executions"][0].get("thread")
             and not row["executions"][0].get("subagent"),
@@ -135,7 +152,16 @@ def renew(ctx, bound, successors, snapshot):
         inbox.refresh(ctx, sid)
 
 
-def promote(fence, *, checkout, repository, node, verified_node, successors):
+def promote(
+    fence,
+    *,
+    checkout,
+    repository,
+    node,
+    verified_node,
+    successors,
+    recheck_queued=False,
+):
     """Rebuild from the verified copy. Never accept an editable detached database."""
     destination = fence.authority
     selected = registry()
@@ -152,6 +178,10 @@ def promote(fence, *, checkout, repository, node, verified_node, successors):
     snapshot = load(fence.backup)
     require(snapshot.fleet["repository"] == repository, "repository_mismatch")
     validate(fence, snapshot)
+    require(
+        not report(snapshot)["recheck_queued"] or recheck_queued is True,
+        "recheck_ack_required",
+    )
     receivers = msgspec.convert(successors, dict[Name, Successor])
     seal = "sealed-" + digest(
         [repository, node, selected.pin, enrollment.host(), receivers]

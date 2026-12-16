@@ -13,6 +13,7 @@ from aos.plugins.scheduler import assignments
 from aos.plugins.scheduler.contracts import Assignment
 from aos.sdk import connect
 
+from .landing import rechecks
 from .snapshot import require
 
 
@@ -286,6 +287,7 @@ def populate(sdk, snapshot, *, rebind=None):
     bound, executions = restore_seats(ctx, snapshot.fleet)
     restore_assignments(ctx, snapshot.fleet, bound)
     restore_mail(ctx, snapshot, bound, executions)
+    rechecks(ctx, snapshot)
     if rebind:
         rebind(ctx, bound)
     ctx.put(
