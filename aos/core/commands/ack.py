@@ -16,4 +16,4 @@ def ack(workspace, scope, id):
       aos ack pr/7 94ff0120-a973-47f9-98b1-33187a189b84
     """
     with workspace.session() as (store, result):
-        result["result"] = store.ack(scope, id)
+        result["result"] = store.ack(scope, id, workspace.receiver)

@@ -1,4 +1,5 @@
 import click
+import msgspec
 
 from ..watcher import client
 
@@ -15,7 +16,7 @@ from ..watcher import client
 )
 @click.pass_obj
 def watch(workspace, scope, timeout):
-    """Arm a bounded background wait for pr/NUMBER or lane/HASH.
+    """Arm a bounded background wait for a seat, lane or PR.
 
     One shared watcher starts automatically. On timeout check the source
     and inspect watcher status. A notification stays pending until ack.
@@ -24,4 +25,6 @@ def watch(workspace, scope, timeout):
     Example
       aos watch pr/7 --timeout 30
     """
-    client.background_wait(workspace.root, scope, timeout)
+    client.background_wait(
+        workspace.root, scope, timeout, msgspec.to_builtins(workspace.receiver)
+    )

@@ -1,0 +1,154 @@
+"""Public planner surface. No SQL, environment or CLI dependencies."""
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Annotated, Literal
+from uuid import UUID
+
+import msgspec
+
+Name = Annotated[
+    str,
+    msgspec.Meta(
+        min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9][a-zA-Z0-9_.-]*(?![\s\S])"
+    ),
+]
+Resource = Annotated[
+    str,
+    msgspec.Meta(
+        max_length=180, pattern=r"^[a-z][a-z0-9_.-]*(/[a-zA-Z0-9_.-]+)+(?![\s\S])"
+    ),
+]
+Rev = Annotated[int, msgspec.Meta(ge=0, le=2**63 - 1)]
+encode = msgspec.json.Encoder(order="sorted").encode
+
+
+class Wire(msgspec.Struct, frozen=True, forbid_unknown_fields=True):
+    pass
+
+
+class Caller(Wire):
+    seat: Name
+    execution: Name
+
+
+class Actor(Caller):
+    role: Name
+
+
+class Request(Wire):
+    aos: int
+    op: Name
+    v: int
+    fleet: UUID
+    epoch: int
+    caller: Caller
+    payload: msgspec.Raw
+    expect: Annotated[dict[Resource, Rev], msgspec.Meta(max_length=32)] = {}
+    budget_ms: Annotated[int, msgspec.Meta(gt=0, le=30000)] = 2000
+    round: Name | None = None
+
+
+class Result(Wire):
+    outcome: Literal[
+        "ok",
+        "pending",
+        "refused",
+        "error",
+        "conflict",
+        "unknown",
+        "empty",
+        "unavailable",
+    ]
+    code: str
+    trace: UUID
+    data: dict
+    rev: int | None = None
+    key: str | None = None
+    aos: int = 1
+
+    @property
+    def exit_code(self):
+        if self.outcome in ("ok", "pending", "empty"):
+            return 0
+        return 1 if self.outcome == "refused" else 2
+
+
+class Refused(Exception):
+    """Stable public code only. Never include arguments or private data."""
+
+
+@dataclass(frozen=True)
+class Operation:
+    name: str
+    params: type
+    plan: Callable
+    roles: tuple[str, ...]
+    event: str
+    kind: str = "mutate"
+    v: int = 1
+    repair: bool = False
+    replay: Literal["receipt", "resource", "verify"] = "receipt"
+
+
+@dataclass(frozen=True)
+class Hook:
+    name: str
+    match: str
+    mode: Literal["check", "required"]
+    run: Callable
+
+    def matches(self, name):
+        if self.match.endswith(".*"):
+            return name.startswith(self.match[:-1])
+        return self.match == name
+
+
+@dataclass(frozen=True)
+class Plugin:
+    id: str
+    slot: str
+    operations: tuple[Operation, ...]
+    api: int = 1
+    hooks: tuple[Hook, ...] = ()
+    requires: tuple[str, ...] = ()
+    services: tuple[str, ...] = ()
+
+
+class Context:
+    """An optimistic read set and staged mutations for one logical operation."""
+
+    def __init__(self, actor: Actor, now_ms: int, read: Callable):
+        self.actor = actor
+        self.now_ms = now_ms
+        self._read = read
+        self.seen = {}
+        self._original = {}
+        self.changes = {}
+        self.wakes = set()
+
+    def revision(self, key):
+        if key not in self.seen:
+            rev, raw = self._read(key)
+            self.seen[key] = rev
+            self._original[key] = raw
+        return self.seen[key]
+
+    def get(self, key):
+        self.revision(key)
+        raw = self.changes.get(key, self._original[key])
+        return msgspec.json.decode(raw) if raw is not None else None
+
+    def put(self, key, value):
+        self.revision(key)
+        raw = encode(value)
+        if len(raw) > 65536:
+            raise Refused("resource_too_large")
+        self.changes[key] = raw
+
+    def delete(self, key):
+        self.revision(key)
+        self.changes[key] = None
+
+    def notify(self, scope, reason, subject):
+        self.wakes.add((scope, reason, subject))

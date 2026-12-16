@@ -6,7 +6,10 @@ from uuid import UUID, uuid4
 
 import msgspec
 
+from .api import Context
 from .history import History
+from .identity import check_scope
+from .state import read_resource
 from .types import Delivery, Signal
 
 
@@ -16,6 +19,7 @@ class Store:
         directory.mkdir(mode=0o700, exist_ok=True)
         self.db = sqlite3.connect(directory / "state.sqlite")
         self.history = History(directory / "events.sqlite" if history else None)
+        self.history.keep_open = True
         self.db.executescript("""
             CREATE TABLE IF NOT EXISTS fact(
                 key TEXT PRIMARY KEY, body BLOB NOT NULL, disputed INTEGER DEFAULT 0);
@@ -25,6 +29,7 @@ class Store:
         """)
 
     def close(self):
+        self.history.close()
         self.db.close()
 
     def apply(self, signal: Signal):
@@ -54,7 +59,21 @@ class Store:
         self.history.record(signal.__struct_config__.tag, outcome)
         return outcome
 
-    def wait(self, scope: str):
+    def _check(self, caller, scope):
+        def read(key):
+            return read_resource(self.db, key)
+
+        check_scope(Context(None, 0, read), caller, scope)
+
+    def wait(self, scope: str, caller=None):
+        if caller is not None:
+            with self.db as db:
+                db.execute("BEGIN")
+                self._check(caller, scope)
+                return self._pending(scope)
+        return self._pending(scope)
+
+    def _pending(self, scope):
         row = self.db.execute(
             """
             SELECT id, body FROM pending JOIN fact USING(key)
@@ -66,11 +85,17 @@ class Store:
             return Delivery(UUID(bytes=row[0]), self.decode(row[1]))
         return None
 
-    def ack(self, scope: str, token: UUID):
+    def ack(self, scope: str, token: UUID, caller=None):
         with self.db as db:
+            if caller is not None:
+                db.execute("BEGIN IMMEDIATE")
+                self._check(caller, scope)
             removed = db.execute(
-                "DELETE FROM pending WHERE scope=? AND id=?", (scope, token.bytes)
-            ).rowcount
+                "DELETE FROM pending WHERE scope=? AND id=? RETURNING key",
+                (scope, token.bytes),
+            ).fetchone()
+            if removed and removed[0].startswith("wake/"):
+                db.execute("DELETE FROM fact WHERE key=?", removed)
         outcome = "acked" if removed else "unchanged"
         self.history.record("delivery.ack", outcome)
         return outcome

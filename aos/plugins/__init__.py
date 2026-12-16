@@ -2,8 +2,10 @@
 
 import msgspec
 
+from aos.core.types import Notification
+
 from .board import Directive
 from .review import Attestation
 
-Signal = Directive | Attestation
+Signal = Directive | Attestation | Notification
 decode = msgspec.json.Decoder(Signal).decode

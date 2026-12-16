@@ -1,0 +1,83 @@
+"""Select bundled code by ID. No dynamic module lookup or executable config."""
+
+from hashlib import blake2b
+from typing import Literal
+
+import msgspec
+
+from .api import Name, Wire, encode
+
+
+class Config(Wire):
+    aos: Literal[1]
+    slots: dict[Name, Name]
+    services: dict[Name, Name]
+
+
+def digest(value):
+    return blake2b(encode(value), digest_size=16).hexdigest()
+
+
+class Registry:
+    def __init__(self, config, available):
+        self.config = config
+        self.plugins = {}
+        self.operations = {}
+        self.hooks = []
+        self.decoders = {}
+        for slot, provider in sorted(config.slots.items()):
+            matches = [
+                p
+                for p in available
+                if p.id == provider and p.slot == slot and p.api == 1
+            ]
+            if len(matches) != 1:
+                raise ValueError("unknown or ambiguous slot provider")
+            plugin = self.plugins[slot] = matches[0]
+            for op in plugin.operations:
+                if op.name in self.operations or op.name.split(".")[0] != slot:
+                    raise ValueError("duplicate or misplaced operation")
+                self.operations[op.name] = op
+                self.decoders[op.name] = msgspec.json.Decoder(op.params)
+            self.hooks.extend(plugin.hooks)
+        if len({h.name for h in self.hooks}) != len(self.hooks):
+            raise ValueError("duplicate hook")
+        events = {op.event for op in self.operations.values()}
+        for hook in self.hooks:
+            if hook.mode not in ("check", "required") or not any(
+                hook.matches(event) for event in events
+            ):
+                raise ValueError("invalid or unbound hook")
+        remaining = set(self.plugins)
+        loaded = set()
+        while remaining:
+            ready = {s for s in remaining if set(self.plugins[s].requires) <= loaded}
+            if not ready:
+                raise ValueError("missing or cyclic dependency")
+            remaining -= ready
+            loaded.update(ready)
+        services = [(name, p.id) for p in self.plugins.values() for name in p.services]
+        if len(services) != len(config.services) or dict(services) != config.services:
+            raise ValueError("service binding mismatch")
+        self.pin = digest(self.describe())
+
+    def describe(self):
+        return {
+            "config": msgspec.to_builtins(self.config),
+            "writer": "spike.1",
+            "operations": {
+                name: {
+                    "v": op.v,
+                    "roles": list(op.roles),
+                    "event": op.event,
+                    "kind": op.kind,
+                    "repair": op.repair,
+                    "replay": op.replay,
+                    "payload": msgspec.json.schema(op.params),
+                }
+                for name, op in self.operations.items()
+            },
+            "hooks": [
+                {"name": h.name, "mode": h.mode, "match": h.match} for h in self.hooks
+            ],
+        }

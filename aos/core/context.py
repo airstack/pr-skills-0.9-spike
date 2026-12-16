@@ -9,6 +9,9 @@ from pathlib import Path
 import click
 import msgspec
 
+from .api import Caller
+from .engine import Authority
+from .identity import OPERATOR
 from .store import Store
 
 
@@ -21,6 +24,21 @@ class Workspace:
     root: Path
     decode: Callable
     history: bool = False
+
+    registry: Callable | None = None
+    caller: Caller = OPERATOR
+
+    @property
+    def receiver(self):
+        return None if self.caller == OPERATOR else self.caller
+
+    @contextmanager
+    def authority(self):
+        self.root.parent.mkdir(exist_ok=True, mode=0o700)
+        config = self.root / "plugins.json"
+        selected = self.registry(config.read_bytes() if config.exists() else None)
+        with closing(Store(self.root, self.decode, self.history)) as store:
+            yield Authority(store, selected, self.caller)
 
     @contextmanager
     def session(self):
@@ -38,3 +56,20 @@ class Workspace:
                 )
         except (sqlite3.Error, OSError) as exc:
             raise click.ClickException(str(exc)) from exc
+
+
+def deliver(result):
+    emit(result)
+    if result.exit_code:
+        raise click.exceptions.Exit(result.exit_code)
+
+
+def argument(text):
+    """Accept one JSON value or stdin, bounded before decoding."""
+    raw = click.get_binary_stream("stdin").read(65537) if text == "-" else text.encode()
+    if len(raw) > 65536:
+        raise click.BadParameter("maximum input size is 64 KiB")
+    try:
+        return msgspec.json.decode(raw)
+    except msgspec.DecodeError as exc:
+        raise click.BadParameter("expected JSON") from exc

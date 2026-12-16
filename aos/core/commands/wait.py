@@ -1,4 +1,5 @@
 import click
+import msgspec
 
 from ..context import emit
 from ..watcher import client
@@ -18,7 +19,7 @@ from ..watcher import client
 def wait(workspace, scope, timeout):
     """Read the oldest pending notification for SCOPE.
 
-    Starts the shared watcher when needed. Use pr/NUMBER or lane/HASH.
+    Starts the shared watcher when needed. Use seat/NAME, lane/NAME or pr/NUMBER.
     A timeout returns a null delivery. Repeat the wait to recover the
     same ID until you acknowledge it.
 
@@ -26,4 +27,8 @@ def wait(workspace, scope, timeout):
     Example
       aos wait pr/7 --timeout 5
     """
-    emit(client.wait(workspace.root, scope, timeout))
+    emit(
+        client.wait(
+            workspace.root, scope, timeout, msgspec.to_builtins(workspace.receiver)
+        )
+    )

@@ -5,9 +5,56 @@ dies or diagnostics disappear? This offline prototype tests the storage
 and delivery parts of the [architecture](https://github.com/airstack/pr-skills/pull/293).
 It never executes captured commands or writes to a live fleet.
 
-## Try it
+## Start here
 
-Use uv with Python 3.11–3.14 on Linux. Run from the repository root.
+Use uv with Python 3.11–3.14 on Linux. Run from the checkout root.
+The spike has two ways to exercise the same pending-delivery store.
+Try a new operation through the [CLI or Python SDK](docs/contracts.md),
+or import observations from an older installation. Both work offline.
+
+```mermaid
+flowchart TD
+    CLI[Click command] --> API[Versioned request]
+    SDK[Python SDK] --> API
+    RPC[JSON lines] --> API
+    API --> Registry[Resolve slot and decode payload]
+    Registry --> Plan[Plugin planner and bundled hooks]
+    Plan --> Check[Recheck affected revisions under writer lock]
+    Check -->|One commit| DB[(state.sqlite · resources and pending wakes)]
+    Import[Capture adapter] -->|Facts and pending wakes| DB
+    API -. After outcome .-> History[(events.sqlite · optional)]
+    DB --> Watcher[Shared watcher]
+    Watcher -->|Scoped hint| Client[Waiting CLI]
+    Client -->|Read or act| CLI
+    Client -->|Acknowledge delivery| DB
+```
+
+### Follow a directive
+
+Use a fresh alphanumeric workspace name each time. A workspace lives under
+the ignored `local/` directory. The default caller is the offline operator.
+
+```sh
+uv sync --locked
+trial() { .venv/bin/aos --workspace trial "$@"; }
+trial schema board.accept
+trial call seat.bind '{"seat":"lead","role":"director","execution":"d1","identity":"alex"}'
+trial --as lead d1 call seat.bind '{"seat":"ops","role":"coordinator","execution":"c1","identity":"jo","parent":"lead","lane":"deploy"}'
+trial --as lead d1 --history call board.accept '{"board":7,"comment":42,"lane":"deploy"}'
+trial --as ops c1 watch lane/deploy --timeout 2
+trial --as ops c1 call board.read '{"order":"comment-7-42"}'
+trial --as ops c1 wait lane/deploy
+trial events read
+trial service watcher stop
+```
+
+The board command returns `pending`. Its trace ID appears in the delivery
+as `signal.root`. Reading the order retires the hint, so the second wait
+returns a null delivery. Only the command with `--history` records a
+[diagnostic trace](docs/history.md). Try clearing history before the first
+wait to see that the order still arrives.
+
+### Replay the public capture
 
 ```sh
 uv run --frozen python -m unittest -v
@@ -31,7 +78,7 @@ The second wait returns `null` for the delivery. Reimporting the same file
 won't reopen it. Use `--workspace another` before each subcommand for a
 fresh experiment. Each workspace lives under the ignored `local/` directory.
 
-## What works today
+### How capture import works
 
 [Capture import](aos/plugins/capture/reader.py) validates two [signal types](aos/plugins/)
 with msgspec. [Storage](aos/core/store.py) commits the fact and its pending
@@ -72,12 +119,14 @@ flowchart LR
 The watcher checks SQLite's data version every 200 ms while clients wait.
 Each client registers before checking its scope. A disconnected client drops
 its wait. Another wait can restart a crashed service and recover the same
-unacknowledged ID. The service exits after 60 idle seconds. Explicit stop
+unacknowledged ID while the subject remains current. The service exits after 60 idle seconds. Explicit stop
 ends active waits with a manual check message.
 
 This experiment assumes a trusted local user, a short checkout path for Unix
-sockets and an editable uv install. It has no seat authorization, retention
-policy, forge polling or production lease. A detached process surviving a
+sockets and an editable uv install. The CLI simulates a trusted operator and checks
+explicit seats against local bindings. It has no authenticated transport,
+live forge polling, production grant enforcement or automatic retirement
+of old domain records. A detached process surviving a
 killed CLI does not prove it survives a harness shutting down its whole
 process group.
 
@@ -110,27 +159,30 @@ counts cannot establish a completed review, eligible recipients, delivery
 or a missed wake. A missing exit is unknown. Loss counts are lower bounds.
 Use independent observations to check predictions.
 
-## Next experiments
+## What to measure before a port
 
-1. Check the two signal types against a stopped 0.8.5 capture. Measure
-   coverage, lock timings and missing records. Exercise holds and retries.
-2. Measure lock time and disk growth with changing scopes and write rates.
-   Compare msgspec against the standard library on the same inputs.
-3. Use one landing claim and a follow-up PR on the same issue to challenge
-   the layout. Keep all forge, launch and merge effects simulated.
+- Run [operations.py](benchmarks/operations.py) with `uv run --frozen python
+  benchmarks/operations.py` to compare warm writes, retries and reads with
+  history off and on. Check SQLite file sizes and changes on the retry path.
+- The [validator experiment](benchmarks/validator.md) separates cold process
+  costs from repeated typed decoding. Repeat on target machines.
+- Compare candidate notifications with independent evidence from stopped
+  captures. Missing exits and unobserved worktrees limit conclusions.
+- Exercise concurrent writers, receipt retention and service shutdown under
+  real harnesses before treating the offline results as production evidence.
 
-Stop expanding when the second domain can use the same contracts without
-touching the first, a client can run over a JSON pipe without store access,
-and we can explain each refusal, retry and pending obligation. Record what
-worked, what to discard and measured costs before planning the upstream port.
+The [cross-plugin scenario](tests/integration/test_authority.py) exercises
+reviewer independence, a landing grant and reconciliation after a merger
+retires. The [pipe check](tests/integration/test_rpc.py) retries a request
+in a new process with a clean environment. Neither test contacts GitHub.
 
 ## Where code belongs
 
 | Directory | Responsibility |
 | --- | --- |
 | [aos/core](aos/core/) | Shared contracts, transactional state and disposable history. Keep domain imports out. |
-| [aos/plugins](aos/plugins/) | One module per domain. Define identity, validation and routing here. Register bundled types in the package. |
-| [aos/adapters](aos/plugins/capture/) | Translate external records once for both inspection and import. |
+| [aos/plugins](aos/plugins/) | One module per domain. Define identity, validation and routing here. Register providers in [bundle.py](aos/bundle.py). |
+| [aos/plugins/capture](aos/plugins/capture/) | Translate external records once for both inspection and import. |
 | [aos/cli.py](aos/cli.py) | Parse commands and connect plugins to the store. |
 | [tests/unit](tests/unit/) | Pure rules in memory. No sleeps, subprocesses, files or network. |
 | [tests/integration](tests/integration/) | Exercise boundaries with real SQLite in temporary workspaces and a shared offline fixture. |
@@ -159,7 +211,6 @@ Keep the default loop under one second for unit tests and ten seconds for
 integration tests on a warm checkout. These are development targets. CI
 reports elapsed time per suite. Keep load probes and long experiments
 outside both suites.
-
 
 Keep a fast, deterministic example for each behavior that guides development.
 Add a regression when a design bug is easy to reintroduce. Defer exhaustive

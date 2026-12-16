@@ -1,0 +1,14 @@
+{
+  "aos": 1,
+  "slots": {
+    "protocol": "local-protocol",
+    "seat": "local-seats",
+    "control": "local-controls",
+    "review": "local-review",
+    "board": "observed-board",
+    "inbox": "local-inbox",
+    "landing": "local-landing",
+    "watch": "local-watch"
+  },
+  "services": {"watcher": "local-watch"}
+}

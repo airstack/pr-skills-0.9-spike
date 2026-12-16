@@ -4,13 +4,14 @@ import subprocess
 import sys
 import tempfile
 import unittest
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import closing
 from pathlib import Path
 from time import monotonic, sleep
+from unittest.mock import patch
 
 from aos.core.store import Store
-from aos.core.watcher import client
+from aos.core.watcher import client, server
 from aos.plugins import decode
 from aos.plugins.capture.reader import project, records
 from tests.fixtures import SAMPLE
@@ -86,3 +87,50 @@ class Watcher(unittest.TestCase):
         finally:
             child.kill()
             child.wait()
+
+    def test_shared_refresh_reads_each_scope_once(self):
+        with closing(Store(self.root, decode)) as store:
+            project(records(SAMPLE), store)
+            watcher = server.Watcher(store)
+            first, other, again = Future(), Future(), Future()
+            watcher.waits = {first: "pr/7", other: "pr/8", again: "pr/7"}
+            with (
+                patch.object(store, "wait", wraps=store.wait) as read,
+                patch.object(store, "counts", wraps=store.counts) as counts,
+            ):
+                watcher.refresh()
+                watcher.refresh()
+                self.assertEqual(read.call_count, 2)
+                counts.assert_called_once()
+            self.assertEqual(first.result(timeout=0), again.result(timeout=0))
+            self.assertFalse(other.done())
+
+    def test_inflight_wait_recovers_after_crash(self):
+        with ThreadPoolExecutor(1) as pool:
+            with subprocess.Popen(
+                [sys.executable, "-I", "-m", "aos.worker", str(self.root)]
+            ) as process:
+                try:
+                    until(lambda: client.status(self.root)["state"] == "running")
+                    generation = client.status(self.root)["generation"]
+                    future = pool.submit(client.wait, self.root, "pr/7", 5)
+                    until(lambda: client.status(self.root)["waiting"] == 1)
+                finally:
+                    process.kill()
+            with closing(Store(self.root, decode)) as store:
+                project(records(SAMPLE), store)
+            result = future.result(timeout=3)
+            self.assertNotEqual(result["generation"], generation)
+            self.assertEqual(result["delivery"]["signal"]["pr"], 7)
+
+    def test_busy_writer_does_not_block_other_clients(self):
+        client.ensure(self.root)
+        with ThreadPoolExecutor(1) as pool, closing(Store(self.root, decode)) as store:
+            store.db.execute("BEGIN EXCLUSIVE")
+            future = pool.submit(client.wait, self.root, "pr/7", 5)
+            until(lambda: client.status(self.root)["waiting"] == 1)
+            with self.assertRaisesRegex(OSError, "state read failed"):
+                client.wait(self.root, "pr/8", 0)
+            store.db.rollback()
+            project(records(SAMPLE), store)
+            self.assertEqual(future.result(timeout=3)["delivery"]["signal"]["pr"], 7)

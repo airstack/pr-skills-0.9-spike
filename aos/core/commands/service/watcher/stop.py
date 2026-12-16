@@ -1,7 +1,7 @@
 import click
 
 from aos.core.context import emit
-from aos.core.watcher.client import request, status
+from aos.core.watcher.client import request
 
 
 @click.command()
@@ -13,5 +13,9 @@ def stop(workspace):
     Example
       aos service watcher stop
     """
-    state = status(workspace.root)
-    emit(state if state["state"] == "off" else request(workspace.root, "stop"))
+    if workspace.receiver:
+        raise click.ClickException("operator required to stop the watcher")
+    try:
+        emit(request(workspace.root, "stop"))
+    except (FileNotFoundError, ConnectionError):
+        emit({"state": "off"})
