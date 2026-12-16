@@ -8,28 +8,12 @@ import click
 import msgspec
 
 from .core.api import Caller, Refused
-from .core.commands import commands as core_commands
 from .core.context import Workspace
 from .core.enrollment import inspect, location
 from .core.identity import OPERATOR
-from .core.tracing import attach
 from .plugins import decode
-from .plugins.board.commands import board
 from .plugins.board.repository import lookup
-from .plugins.capture.commands import commands as capture_commands
-from .plugins.commands import commands as domain_commands
-from .plugins.issues.commands import commands as issues_commands
-from .plugins.landing.commands import landing
-from .plugins.migration.commands import migration
-from .plugins.project.commands import commands as project_commands
-from .plugins.rounds.commands import review
-from .plugins.runtime.commands import commands as runtime_commands
-from .plugins.scheduler.commands import scheduler
-from .plugins.supervision.commands import commands as supervision_commands
-from .plugins.tags.commands import tag
-from .plugins.telemetry.commands import commands as telemetry_commands
-from .plugins.threads.commands import thread
-from .plugins.workspace.commands import commands as workspace_commands
+from .routes import Routes
 
 
 class Root(click.Group):
@@ -120,7 +104,13 @@ def cli(ctx, workspace, history, actor, repo_root, operator):
     repo = node = None
     try:
         root = location(repo_root)
-        if ctx.invoked_subcommand not in {"fleet", "host", "setup", "runtime"}:
+        if ctx.invoked_subcommand not in {
+            "fleet",
+            "host",
+            "setup",
+            "runtime",
+            "migration",
+        }:
             config = root / "plugins.json"
             selected = registry(config.read_bytes() if config.exists() else None)
             repo, node = inspect(root, selected.pin)
@@ -133,30 +123,7 @@ def cli(ctx, workspace, history, actor, repo_root, operator):
     )
 
 
-for command in (
-    tag,
-    thread,
-    board,
-    scheduler,
-    review,
-    landing,
-    migration,
-    *workspace_commands,
-    *runtime_commands,
-    *issues_commands,
-    *supervision_commands,
-    *domain_commands,
-    *project_commands,
-    *telemetry_commands,
-    *core_commands,
-    *capture_commands,
-):
-    if command.name in cli.commands:
-        raise RuntimeError(f"duplicate command {command.name}")
-    cli.add_command(command)
-
-
-attach(cli)
+cli.commands = Routes()
 
 
 def main():

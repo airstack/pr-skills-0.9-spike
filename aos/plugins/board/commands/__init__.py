@@ -1,7 +1,10 @@
 import click
 
+from .close import close
 from .directive import directive
+from .heartbeat import heartbeat
 from .inbox import inbox
+from .plan import plan
 from .read import read
 from .report import report
 from .rotate import rotate
@@ -19,7 +22,9 @@ def board():
 
 board.add_command(directive)
 board.add_command(show)
-
+board.add_command(heartbeat)
+board.add_command(plan)
+board.add_command(close)
 board.add_command(inbox)
 board.add_command(read)
 board.add_command(rotate)

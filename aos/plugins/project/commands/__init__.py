@@ -3,6 +3,8 @@ import click
 from .brief import brief
 from .closing_intent import closing_intent
 from .collisions import collisions
+from .known_red import known_red
+from .resolution import resolution
 from .review_package import review_package
 from .stack import stack
 from .status import status
@@ -35,6 +37,8 @@ for command in (
     collisions,
     stack,
     review_package,
+    resolution,
+    known_red,
     sweep,
 ):
     pr.add_command(command)

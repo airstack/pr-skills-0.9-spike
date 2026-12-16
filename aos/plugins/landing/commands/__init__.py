@@ -10,6 +10,7 @@ from .merge import merge
 from .ready import ready
 from .reconcile import reconcile
 from .release import release
+from .renew import renew
 from .select import select
 from .status import status
 from .withdraw import withdraw
@@ -31,6 +32,7 @@ for command in (
     select,
     incident,
     claim,
+    renew,
     advance,
     begin,
     merge,

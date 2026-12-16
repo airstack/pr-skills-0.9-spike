@@ -1,4 +1,6 @@
-# Rehearse a v0.8.5 conversion
+# Migrate a stopped v0.8.5 fleet
+
+## Preview an offline copy
 
 Use a private, consistent **copy** of a quiescent fleet state directory.
 Include `fleet.json`, its paired `inbox.sqlite3` if present, and
@@ -89,19 +91,126 @@ rehearsal. The source stays unchanged. If inventory returns any
   stops conversion. Keep the source intact and reconcile work through the
   original installation. Never delete evidence to make a rehearsal pass.
 
-## Activation remains blocked
+## Move a stopped authority
 
-The output deliberately has a new offline authority and opaque receiver
-identities. It carries the source digest and epoch in `migration/source`.
-It cannot be used as an enrolled fleet. `activation_blockers` lists
-outstanding verification steps and detected external state paths. Even an
-empty queue in the copy cannot prove that an old merger has shut down.
+Use this operator path only after the disposable rehearsal below succeeds.
+The detached SQLite workspace cannot be activated. Publication rebuilds
+from the verified v0.8.5 backup and leaves all controls in force. The
+commands cannot prove that a receiver, schedule or direct writer has
+stopped. The operator must verify this separately for every checkout.
 
-A production cutover still needs a complete manifest of every store,
-operator-confirmed receiver shutdown, fencing of old writers in linked
-checkouts, subject identity retention, fresh forge evidence, and a rollback
-rehearsal. A snapshot cannot prove that omitted directories were empty.
-No installation, network request or live binding is part of this command.
+### Scope
+
+This path accepts one director, coordinators and qualifying queued owners,
+each on the first active T3 execution. The primary checkout must have the
+only state directory at `.aos-pr-skills/state`. Every old writer must
+consult the released fleet loader or remain disabled. In addition to the
+paired stores and lock, only the released ignore marker, an empty board
+lock and empty pending hints for known executions are supported.
+Unexpected files, prior execution history, free-text pauses without
+mailbox controls, other stores and unresolved work block publication.
+If these checks fail, keep the old installation intact and reconcile there.
+
+### Stage the fence
+
+1. Obtain the repository name and stable GitHub node ID from trusted
+   installation records. Prepare the exact [candidate package](packaging.md)
+   in a separate scratch directory. Keep the original distribution ready
+   for rollback. Do not install over the running fleet.
+2. Pause, drain and stop the fleet as described above. Include all
+   linked checkouts. Use a private backup of the **entire** stopped state
+   directory outside every checkout. Preserve that copy unchanged. The
+   source and backup must be regular local paths without symlinks.
+3. From the primary checkout, use an unbound operator shell with no
+   `AOS_AGENT`, `AOS_SEAT` or `AOS_EXECUTION` exports. Set `candidate`
+   to the prepared scratch checkout, `backup` to the absolute backup
+   path and `AOS_RUNTIME_CACHE` to the same private directory used by
+   `package.py prepare`. Run the pinned CLI directly before switching
+   the installed launcher.
+
+```sh
+pin=$(cat "$candidate/.aos-pr-skills/runtime.sha256")
+python="$AOS_RUNTIME_CACHE/$pin/bin/python"
+"$python" -I -B -m aos migration inventory "$backup"
+```
+
+Check the inventory, including each queued PR. Set `digest` to its full
+`digest` value. The following step is offline and changes only the old
+authority marker under its writer lock.
+
+```sh
+"$python" -I -B -m aos --repo-root . --operator migration fence "$backup" \
+  --expect "$digest" --receivers-stopped --confirm-cutover
+```
+
+A `staged` response means the old writer now refuses changes. Install
+and verify the same pinned artifact in the primary checkout. Confirm that
+old writers refuse in linked checkouts. Keep all receivers stopped.
+Do not run `fleet init` against a previous fleet.
+
+### Roll back before the seal
+
+To cancel, use the **same candidate pin** from the primary checkout.
+This restores the original paused `fleet.json` only when its marker and
+the rest of the snapshot still match and no new authority exists.
+
+```sh
+"$python" -I -B -m aos --repo-root . --operator migration rollback "$backup" \
+  --expect "$digest" --receivers-stopped --confirm-cutover
+```
+
+With the candidate launcher installed, `.aos-pr-skills/aos --operator`
+can replace the prefix through `--operator`. After `rolled_back`, restore
+the v0.8.5 files in every checkout, verify the digest, controls, queue
+and clean worktrees, then separately authorize the original receivers
+to resume. Do not edit a marker or replace a database by hand.
+
+### Publish the paused replacement
+
+Enroll the host if needed with `.aos-pr-skills/aos --operator host enroll`.
+Prepare a private JSON object keyed by every original logical seat ID.
+Each entry needs a fresh execution and T3 route, verified routing, a
+stable identity and a reference to the shutdown evidence. The example
+shows one seat. The complete document must fit in 64 KiB.
+
+```json
+{
+  "s-director": {
+    "previous": "e-old",
+    "execution": "e-new",
+    "identity": "lead",
+    "route": "t3:fresh-thread",
+    "shutdown": "receipt-27",
+    "routing_verified": true
+  }
+}
+```
+
+Verify the replacement routes without allowing receivers to write.
+Keep the exact plan outside the repository. Supply it on stdin. Set
+`repo` and `node` to the expected repository name and stable node ID.
+The example explicitly accepts the previewed queue conversion. Omit
+`--recheck-queued` for an empty queue. Publishing makes one read-only
+GitHub request to verify the repository ID after local checks.
+
+```sh
+.aos-pr-skills/aos --operator migration promote "$backup" \
+  --expect "$digest" --receivers-stopped --confirm-cutover \
+  --repo "$repo" --node "$node" --recheck-queued < "$plan"
+```
+
+**Rollback ends when the old marker is sealed**, before publication by
+rename. On interruption, check whether the new authority exists with
+`.aos-pr-skills/aos --operator runtime inspect`. If the authority is absent,
+retry the identical promotion with the same backup, host, pin, node and
+replacement plan. If publication already succeeded, verify the existing
+authority. Keep the fleet stopped if the result is ambiguous.
+
+A successful `paused` result names the new fleet. Verify the replacement
+executions, pending mail, assignments and holds via `state export`. Install
+the same pin in all linked checkouts and verify their shared authority.
+Check all external evidence again before separately authorizing resume.
+The cutover neither releases holds nor starts background processes.
 
 ## Exercise a complete cutover in a throwaway repository
 
@@ -132,7 +241,7 @@ executables. All five stages must print PASS.
    pin, message, pause and hold. The detached copy requires explicit consent
    for queue conversion. Releasing its pause leaves the PR held. Releasing
    its hold still leaves landing blocked until a fresh review.
-4. The private promotion helper rebuilds state from the verified backup
+4. The installed promotion command rebuilds state from the verified backup
    under a new fleet identity. It independently checks operator consent,
    successor coverage, the owner assignment and the pending re-review task.
 5. Once the candidate passes validation, the old marker is sealed to the
@@ -141,12 +250,6 @@ executables. All five stages must print PASS.
    both fail. The exact retry succeeds. Old executions stay fenced, both
    upgraded checkouts see the same message and the fleet stays paused.
 
-Only the fixture exercises promotion. The offline conversion commands
-cannot activate a workspace. The fixture admits one director, lane
-coordinators and qualifying queued owners, each on its first execution.
-It permits the released ignore marker, empty board lock and empty pending
-hints for known executions alongside the paired stores and lock. Other
-external stores and unresolved evidence prevent promotion. The old schema
-marker protects only operations that consult the released fleet loader.
-The rehearsal simulates shutdown and route verification. It cannot prove
-that a live receiver, hook or direct external writer has stopped.
+The fixture uses local stubs for all provider calls. The interrupted
+rename is injected at the CLI entry point. No real fleet, GitHub account,
+harness session or consumer checkout participates in the rehearsal.

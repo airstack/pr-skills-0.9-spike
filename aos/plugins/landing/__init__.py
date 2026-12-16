@@ -150,6 +150,15 @@ operations = (
         replay="verify",
     ),
     Operation(
+        "landing.renew",
+        inputs.Renew,
+        rules.renew,
+        ("merger",),
+        "landing.lease.renewed",
+        outputs.Renewed,
+        replay="resource",
+    ),
+    Operation(
         "landing.begin",
         inputs.Begin,
         rules.begin,

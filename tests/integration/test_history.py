@@ -12,6 +12,7 @@ from unittest.mock import patch
 import click
 from click.testing import CliRunner
 
+from aos.core.activity import summary
 from aos.core.commands.events import events
 from aos.core.context import Workspace
 from aos.core.history import History, StaleCursor
@@ -46,6 +47,19 @@ class HistoryTest(unittest.TestCase):
         self.root = Path(folder.name)
         self.path = self.root / "events.sqlite"
         self.log = History(self.path, reserve_bytes=0)
+
+    def test_activity_window_and_resume_do_not_leak_subjects(self):
+        rows = [
+            event(op="seat.status", code="read", elapsed_us=n)
+            | {"type": "operation.completed", "at_ms": n}
+            for n in range(22)
+        ]
+        self.assertEqual(self.log.append(rows), 22)
+        result = summary(self.log, 1, budget=21)
+        self.assertTrue(result["more"])
+        self.assertEqual(result["calls"]["operation/seat.status"]["p95_us"], 19)
+        self.assertNotIn("lane/deploy", json.dumps(result))
+        self.assertEqual(summary(self.log, 1, result["cursor"])["scanned"], 1)
 
     def test_disabled_and_legacy_record(self):
         History(None).record("delivery.ack", "acked")

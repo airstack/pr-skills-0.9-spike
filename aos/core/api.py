@@ -36,6 +36,12 @@ class Actor(Caller):
     role: Name
 
 
+class Cause(Wire):
+    root: UUID
+    parent: UUID
+    depth: Annotated[int, msgspec.Meta(ge=1, le=8)]
+
+
 class Request(Wire):
     aos: int
     op: Name
@@ -47,6 +53,7 @@ class Request(Wire):
     expect: Annotated[dict[Resource, Rev], msgspec.Meta(max_length=32)] = {}
     budget_ms: Annotated[int, msgspec.Meta(gt=0, le=30000)] = 2000
     round: Name | None = None
+    cause: Cause | None = None
 
 
 class Result(Wire):

@@ -6,6 +6,7 @@ from aos.core.types import Number
 from aos.plugins import effects
 from aos.plugins.controls import guard
 
+from .body import PLAN, checked, sections, version
 from .github import header, verify
 
 
@@ -13,10 +14,12 @@ class Change(Wire):
     marker: Name
     fingerprint: Name
     previous: Number | None
+    previous_version: Name | None
 
 
 class Destination(Change):
     board: Number
+    version: Name
 
 
 class Transition(Wire):
@@ -45,7 +48,10 @@ def begin(ctx, p):
     if ctx.get(LOCK) or ctx.scan("board-pending/"):
         raise Refused("board.reconcile_first")
     active = ctx.get("board-state/current")
-    if active and active["board"] != p.previous:
+    if active and (
+        active["board"] != p.previous
+        or active.get("version", p.previous_version) != p.previous_version
+    ):
         raise Refused("board.unexpected_predecessor")
     token = effects.prepare(
         ctx,
@@ -95,7 +101,7 @@ def update(ctx, p, *, complete):
                 evidence=digest([p.board, p.previous, p.marker]),
             ),
         )
-        ctx.put("board-state/current", {"board": p.board})
+        ctx.put("board-state/current", {"board": p.board, "version": p.version})
         ctx.delete(LOCK)
     ctx.put("board-transition/" + p.marker, {**row, **result})
     return result
@@ -142,10 +148,18 @@ def rotate(authority, forge, previous, intent, title):
         + stamp
         + (f"\nPrevious board: #{previous}" if previous else "")
     )
+    prior = None
+    if previous:
+        predecessor = forge.issue(previous)
+        prior = checked(predecessor, state, forge.repo, previous)
+        plan = sections(predecessor["body"])[1]
+        if plan:
+            text += f"\n\n{PLAN}\n\n{plan}"
     payload = {
         "previous": previous,
+        "previous_version": prior,
         "marker": marker,
-        "fingerprint": digest([login, title, text, forge.repo]),
+        "fingerprint": digest([login, title, text, forge.repo, prior]),
     }
 
     def inspect():
@@ -186,8 +200,11 @@ def rotate(authority, forge, previous, intent, title):
         raise Refused("board.reconcile_creation")
     new = matches.pop()
     payload["board"] = new
+    payload["version"] = version(active[new])
     if previous:
         if previous in active:
+            if version(active[previous]) != prior:
+                raise Refused("board.stale_board")
             permit = authority.provider_call("board.archive", payload)
             if permit.exit_code or permit.data["complete"]:
                 return permit
@@ -195,7 +212,10 @@ def rotate(authority, forge, previous, intent, title):
                 raise Refused("board.reconcile_closure")
             forge.api(f"{endpoint}/{previous}", {"state": "closed"}, method="PATCH")
         old = forge.issue(previous)
-        if verify(old, state) != previous or old.get("state") != "closed":
+        if (
+            checked(old, state, forge.repo, previous) != prior
+            or old.get("state") != "closed"
+        ):
             raise Refused("board.reconcile_closure")
     if set(inspect()) != {new}:
         raise Refused("board.ambiguous_active_issues")

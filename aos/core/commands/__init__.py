@@ -1,4 +1,5 @@
 from .ack import ack
+from .activity import activity
 from .call import call
 from .events import events
 from .fleet import fleet
@@ -21,6 +22,7 @@ commands = (
     schema,
     state,
     ack,
+    activity,
     service,
     status,
     wait,

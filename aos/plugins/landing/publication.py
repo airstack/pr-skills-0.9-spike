@@ -28,7 +28,8 @@ def _authorize(ctx, p):
     ):
         raise Refused("landing.wrong_receiver")
     if (
-        lease["plan"] != p.plan
+        lease.get("reminded")
+        or lease["plan"] != p.plan
         or not lease["granted_ms"] <= ctx.now_ms < lease["expires_ms"] - BUDGET_MS
     ):
         raise Refused("landing.insufficient_lease")

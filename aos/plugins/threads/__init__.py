@@ -1,9 +1,12 @@
 """Short-lived T3 settle clearance is scoped to the supervisor and merger executions."""
 
-from typing import Literal
+from typing import Literal, get_args
 
 from aos.core.api import Name, Operation, Refused, Wire
 from aos.core.types import Number
+from aos.plugins.seats import Role
+
+from .readiness import Completion, Ready, ready
 
 
 class Check(Wire):
@@ -69,6 +72,16 @@ def guard_merge(ctx, pr, root, merger):
 
 
 operations = (
+    Operation(
+        "thread.ready",
+        Completion,
+        ready,
+        get_args(Role),
+        "thread.completion.inspected",
+        Ready,
+        kind="read",
+        internal=True,
+    ),
     Operation(
         "thread.clearance",
         Check,

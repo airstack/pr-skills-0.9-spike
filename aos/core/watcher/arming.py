@@ -37,9 +37,7 @@ def arm(store, receiver, scope, timeout):
                     "next": "Check the board, inbox and PRs directly. Unified watch is disabled.",
                 },
             )
-        if receiver:
-            store._check(
-                receiver, "seat/" + receiver.seat if scope == "@self" else scope
-            )
         timeout = min(timeout, cfg.timeout)
+    if receiver:
+        store._check(receiver, "seat/" + receiver.seat if scope == "@self" else scope)
     return Arm(scope, timeout, caller)

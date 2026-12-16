@@ -1,11 +1,12 @@
 import click
 
+from .done import done
 from .guard import guard
 
 
 @click.group()
 def thread():
-    """Inspect the bound supervisor before a landing.
+    """Check a landing guard or inspect graceful completion readiness.
 
     Example
       aos thread guard --help
@@ -13,3 +14,4 @@ def thread():
 
 
 thread.add_command(guard)
+thread.add_command(done)

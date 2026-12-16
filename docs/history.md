@@ -98,3 +98,14 @@ and history queries skip command tracing. The detached watcher starts
 with a separate minimal environment. Its internal maintenance cycles
 do not write CLI traces. A waiting process replaces itself with the
 small socket client and has no command completion trace.
+
+## Summarize command activity
+
+Run `aos --operator activity --hours 6` to summarize one retained window.
+The report separates CLI completions from operations, since a single
+command may call several operations. Each group includes outcome counts,
+the number of timings and the 95th percentile in microseconds for that
+page. Check `gaps` and `more`. Use `--after CURSOR` to continue a large
+window. Percentiles from separate pages cannot be averaged. An empty
+window gives no evidence that a seat is inactive. Use `aos switch` to
+check current obligations.

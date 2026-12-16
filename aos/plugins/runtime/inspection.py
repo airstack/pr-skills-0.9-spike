@@ -42,7 +42,7 @@ def _checked(path, limit=1_048_576):
     return path.read_bytes()
 
 
-def _package(checkout, writer):
+def check_package(checkout, writer):
     base = checkout.resolve() / ".aos-pr-skills"
     lock = _checked(base / "runtime.lock")
     pin = sha256(lock).hexdigest()
@@ -95,7 +95,7 @@ def capabilities(workspace, checkout):
         return info
     if workspace.managed:
         try:
-            checks["package"] = _package(
+            checks["package"] = check_package(
                 checkout or primary(workspace.root.parent), registry.writer
             )
         except (OSError, ValueError, RuntimeError):

@@ -350,3 +350,92 @@ class Migration(unittest.TestCase):
                 inspect(self.src)["landing_blocker"], "landing.pause_required"
             )
         self.assertFalse(self.dest.exists())
+
+    def test_operator_steps_require_primary_explicit_consent_and_pinned_runtime(self):
+        from types import SimpleNamespace
+
+        from click.testing import CliRunner
+
+        from aos.cli import cli
+
+        self.queue()
+        (self.src / "fleet/director.md").unlink()
+        primary = self.root / "consumer"
+        common = primary / ".git"
+        common.mkdir(parents=True)
+        source = shutil.copytree(self.src, primary / ".aos-pr-skills/state")
+        original = (source / "fleet.json").read_bytes()
+        before = inspect(self.src)
+        flags = (
+            self.src,
+            "--expect",
+            before["digest"],
+            "--receivers-stopped",
+            "--confirm-cutover",
+        )
+        runner = CliRunner()
+
+        def invoke(op, *args, operator=True, plan=b"", cwd=primary):
+            role = ["--operator"] if operator else ["--as", "lead", "e-lead"]
+            return runner.invoke(
+                cli,
+                ["--repo-root", str(cwd), *role, "migration", op, *map(str, args)],
+                input=plan,
+            )
+
+        with (
+            patch("aos.cli.location", return_value=common / "aos"),
+            patch(
+                "aos.plugins.migration.operator.previous_stores", return_value={source}
+            ),
+            patch.dict(
+                "os.environ", {"AOS_AGENT": "", "AOS_EXECUTION": "", "AOS_SEAT": ""}
+            ),
+            patch(
+                "aos.cli.lookup", side_effect=AssertionError("unexpected remote call")
+            ),
+        ):
+            self.assertEqual(invoke("fence", *flags[:-1]).exit_code, 2)
+            self.assertEqual(invoke("fence", *flags, operator=False).exit_code, 2)
+            self.assertRegex(
+                str(invoke("fence", *flags, cwd=self.root).exception),
+                "primary_required",
+            )
+            self.assertRegex(
+                str(invoke("fence", *flags).exception), "installed_runtime_required"
+            )
+            self.assertEqual((source / "fleet.json").read_bytes(), original)
+            with patch(
+                "aos.bundle.registry",
+                return_value=SimpleNamespace(writer="aos.1-" + "0" * 64),
+            ):
+                res = invoke("fence", *flags)
+                self.assertEqual(res.exit_code, 0, res.exception)
+                self.assertEqual(json.loads(res.output)["phase"], "staged")
+                staged = (source / "fleet.json").read_bytes()
+                bad = invoke("rollback", self.src, "--expect", "stale", *flags[3:])
+                self.assertRegex(str(bad.exception), "backup_changed")
+                for plan in (
+                    b"",
+                    b"a" * 65537,
+                    b'{"lead":{"route":"sensitive"}}',
+                    b'{"lead":{},"lead":{}}',
+                ):
+                    refused = invoke(
+                        "promote",
+                        *flags,
+                        "--repo",
+                        "a/b",
+                        "--node",
+                        "R_fixture",
+                        plan=plan,
+                    )
+                    self.assertIsInstance(refused.exception, Refused)
+                    self.assertNotIn(
+                        "sensitive", refused.output + str(refused.exception)
+                    )
+                self.assertEqual((source / "fleet.json").read_bytes(), staged)
+                res = invoke("rollback", *flags)
+                self.assertEqual(res.exit_code, 0, res.exception)
+                self.assertEqual((source / "fleet.json").read_bytes(), original)
+                self.assertFalse((common / "aos").exists())

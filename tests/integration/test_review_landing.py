@@ -613,6 +613,39 @@ class Publication(PublicationFixture):
                 self.ok(self.root, "landing.status", pr=7)["phase"], "queued"
             )
 
+    def test_renewal_is_idempotent_and_never_reopens_a_merge(self):
+        self.claim()
+        request = {
+            "pr": 7,
+            "head": HEAD,
+            "generation": 1,
+            "plan": self.plan,
+            "evidence": self.evidence,
+            "after_renewal": 0,
+        }
+        self.assertEqual(
+            self.merger.call("landing.renew", request).code, "provider_required"
+        )
+        self.assertEqual(
+            self.ok(self.merger, "landing.renew", **request)["renewals"], 1
+        )
+        self.assertEqual(
+            self.merger.provider_call("landing.renew", request).code, "unchanged"
+        )
+        self.assertEqual(self.ok(self.merger, "landing.status", pr=7)["renewals"], 1)
+        hold = {"action": "merge", "issue": 42, "token": "later"}
+        self.ok(self.operator, "control.hold", **hold)
+        self.assertEqual(
+            self.merger.provider_call("landing.renew", request).code, "issue_held"
+        )
+        self.ok(self.operator, "control.release", **hold)
+        self.assertEqual(self.run_merge(True).code, "merged_pending_reconciliation")
+        self.assertEqual(
+            self.merger.provider_call("landing.renew", request).code,
+            "landing.reconcile_required",
+        )
+        self.assertEqual(self.forge.put_count, 1)
+
     def test_only_pinned_commit_with_complete_clean_evidence(self):
         from aos.core.api import Refused
 

@@ -57,10 +57,15 @@ class Authority:
         trace = uuid4()
         started = monotonic()
         op = None
+        origin = None
         try:
             if len(raw) > 65536:
                 raise Refused("request_too_large")
             request = request_decoder.decode(raw)
+            if request.cause:
+                origin = request.cause
+                if (origin.depth == 1) != (origin.root == origin.parent):
+                    raise Refused("invalid_cause")
             if request.aos != 1:
                 raise Refused("unsupported_envelope")
             op = self.registry.operations.get(request.op)
@@ -115,7 +120,7 @@ class Authority:
             result = Result(
                 "unavailable", "lock_timeout" if busy else "storage_error", trace, {}
             )
-        self.record(op, result, started)
+        self.record(op, result, started, origin)
         return result
 
     def key(self, request, op, params):
@@ -276,14 +281,14 @@ class Authority:
             "pending" if signals else "ok", "committed", trace, result, rev, key
         )
 
-    def record(self, op, result, started):
+    def record(self, op, result, started, origin):
         history = self.store.history
         if history.path is None:
             return
-        parent = cause.get()
+        parent = origin or cause.get()
         depth = parent.depth if parent else 0
         operation = str(result.trace)
-        root = parent.root if parent else operation
+        root = str(parent.root) if parent else operation
         common = {
             "aos": 1,
             "v": 1,
@@ -299,7 +304,7 @@ class Authority:
             dict(
                 common,
                 id=operation,
-                parent=parent.parent if parent else None,
+                parent=str(parent.parent) if parent else None,
                 depth=depth,
                 type="operation.received",
                 data={"op": op.name if op else "unknown"},
@@ -324,6 +329,7 @@ class Authority:
                 depth=depth + 1,
                 type="operation.completed",
                 data={
+                    "op": op.name if op else "unknown",
                     "outcome": result.outcome,
                     "code": result.code,
                     "elapsed_us": int((monotonic() - started) * 1e6),

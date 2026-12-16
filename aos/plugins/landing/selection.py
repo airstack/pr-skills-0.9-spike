@@ -133,7 +133,11 @@ def ready(ctx, request, *, offer_new=False):
                 out["phase"] = "uncertain"
                 if ctx.now_ms >= lease["granted_ms"]:
                     out["remaining_ms"] = max(0, remaining)
-            elif remaining <= 0 or ctx.now_ms < lease["granted_ms"]:
+            elif (
+                lease.get("reminded")
+                or remaining <= 0
+                or ctx.now_ms < lease["granted_ms"]
+            ):
                 out["phase"] = "expired"
             else:
                 out["remaining_ms"] = remaining

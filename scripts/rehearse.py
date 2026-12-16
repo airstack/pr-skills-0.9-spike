@@ -87,60 +87,14 @@ print(json.dumps({"seats":report["seats"], "controls":report["controls"], "messa
 """
 
 
-PROMOTE = """
-import json, sys
+# Only crash injection needs the Python entry point. All other transitions
+# use the candidate CLI unchanged.
+INTERRUPT = """
 from pathlib import Path
-from aos.plugins.board.repository import lookup
-from aos.plugins.migration.fence import Fence
-from aos.plugins.migration.promotion import promote
-from aos.core.api import Refused
-source,backup,authority = map(Path,sys.argv[1:4])
-digest,pin=sys.argv[4:6]
-receivers=json.loads(sys.argv[6])
-node=lookup("example/project")
-fence=Fence(source,backup,authority,digest,pin)
-def activate(successors,ack=True):
-    return promote(fence,checkout=Path.cwd(),repository="example/project",node="R_123",
-                   verified_node=node,successors=successors,recheck_queued=ack)
-try:
-    activate(receivers,False)
-except Refused as exc:
-    if str(exc)!="migration.recheck_ack_required" or authority.exists():
-        raise
-else:
-    sys.exit("activation without queue consent")
-try:
-    activate({})
-except Refused as exc:
-    if str(exc)!="migration.successors_incomplete" or authority.exists():
-        raise
-else:
-    sys.exit("missing replacements permitted")
 from unittest.mock import patch
-if (source/"fleet.json").read_bytes()!=fence.marker("staged"):
-    sys.exit("premature seal")
+from aos.cli import main
 with patch.object(Path,"rename",side_effect=InterruptedError):
-    try:
-        activate(receivers)
-    except InterruptedError:
-        pass
-    else:
-        sys.exit("interruption not exercised")
-try:
-    fence.rollback()
-except Refused as exc:
-    if str(exc)!="migration.stale_fence":
-        raise
-else:
-    sys.exit("unsafe rollback after seal")
-try:
-    activate({})
-except Refused as exc:
-    if str(exc)!="migration.stale_fence":
-        raise
-else:
-    sys.exit("changed plan after seal")
-print(json.dumps(activate(receivers)))
+    main()
 """
 
 
@@ -191,12 +145,12 @@ esac
             stub.write_text("#!/bin/sh\nexit 1\n")
             stub.chmod(0o700)
 
-    def run(self, cwd, *args, actor=None, fail=False):
+    def run(self, cwd, *args, actor=None, fail=False, plan=None):
         result = subprocess.run(
             args,
             cwd=cwd,
             env=self.env | (actor or {}),
-            stdin=subprocess.DEVNULL,
+            input=json.dumps(plan).encode() if plan is not None else b"",
             capture_output=True,
             check=False,
             timeout=30,
@@ -391,8 +345,6 @@ esac
             )
 
     def exercise(self):
-        from aos.plugins.migration import inspect
-        from aos.plugins.migration.fence import Fence
 
         pin = package.build(self.candidate)
         self.run(
@@ -402,6 +354,14 @@ esac
             "prepare",
             self.candidate,
         )
+        python = self.root / "cache" / pin / "bin/python"
+        self.runtime = (python, "-I", "-B", "-m", "aos")
+
+        def inspect(path):
+            return json.loads(
+                self.run(self.primary, *self.runtime, "migration", "inventory", path)
+            )
+
         before = inspect(self.backup)
         require(not before["blockers"], str(before["blockers"]))
         require(
@@ -424,9 +384,33 @@ esac
             == "offered",
             "missing old offer",
         )
-        fence = Fence(self.source, self.backup, self.authority, before["digest"], pin)
+        self.consent = (
+            self.backup,
+            "--expect",
+            before["digest"],
+            "--receivers-stopped",
+            "--confirm-cutover",
+        )
+        self.pin = pin
+        bootstrap = (
+            *self.runtime,
+            "--repo-root",
+            ".",
+            "--operator",
+            "migration",
+            "fence",
+        )
+        missing = self.run(self.primary, *bootstrap, *self.consent[:-1], fail=True)
+        require(b"--confirm-cutover" in missing, "missing consent should refuse")
+        wrong = self.run(self.stale, *bootstrap, *self.consent, fail=True)
+        require(b"migration.primary_required" in wrong, "linked operator must refuse")
         for phase in ("rollback", "seal"):
-            fence.prepare(receivers_stopped=True)
+            staged = json.loads(self.run(self.primary, *bootstrap, *self.consent))
+            require(
+                staged["phase"] == "staged"
+                and staged["recheck_queued"] == before["recheck_queued"],
+                "staged incorrect snapshot",
+            )
             self.check_stale()
             stage = self.candidate / HOME
             for path in stage.iterdir():
@@ -440,6 +424,17 @@ esac
             if phase == "rollback":
                 self.run(self.primary, LAUNCH, "--operator", "host", "enroll")
                 self.refuse_init()
+                result = json.loads(
+                    self.run(
+                        self.primary,
+                        LAUNCH,
+                        "--operator",
+                        "migration",
+                        "rollback",
+                        *self.consent,
+                    )
+                )
+                require(result["phase"] == "rolled_back", "v0.8.5 not restored")
                 for path in (self.primary / HOME).iterdir():
                     if path.name in (
                         "runtime",
@@ -450,7 +445,6 @@ esac
                     ):
                         path.rename(stage / path.name)
                 shutil.copy2(self.stale / LAUNCH, self.primary / LAUNCH)
-                fence.rollback()
                 require(inspect(self.source) == before, "state changed on rollback")
                 for checkout in (self.primary, self.stale):
                     require(
@@ -509,7 +503,7 @@ esac
                 print(
                     "PASS installed conversion requires consent, resume retains PR hold and releasing it requires fresh review"
                 )
-                self.promote(python, fence)
+                self.promote(python)
 
     def refuse_init(self):
         result = self.run(
@@ -527,7 +521,7 @@ esac
             "dual authority risk: " + repr(result[:250]),
         )
 
-    def promote(self, python, fence):
+    def promote(self, python):
         receivers = {}
         for name, actor in (
             ("lead", self.director),
@@ -542,20 +536,81 @@ esac
                 "shutdown": "stopped-" + name,
                 "routing_verified": True,
             }
+        args = (
+            "--operator",
+            "migration",
+            "promote",
+            *self.consent,
+            "--repo",
+            "example/project",
+            "--node",
+            "R_123",
+        )
+        tests = (
+            (args, receivers, b"migration.recheck_ack_required"),
+            ((*args, "--recheck-queued"), {}, b"migration.successors_incomplete"),
+            (
+                (*args[:-1], "R_wrong", "--recheck-queued"),
+                receivers,
+                b"migration.repository_mismatch",
+            ),
+        )
+        for flags, plan, reason in tests:
+            result = self.run(self.primary, LAUNCH, *flags, plan=plan, fail=True)
+            require(
+                reason in result and not self.authority.exists(),
+                "unsafe publication " + repr(result[:200]),
+            )
+        args = (*args, "--recheck-queued")
         self.run(
             self.primary,
             python,
             "-I",
             "-B",
             "-c",
-            PROMOTE,
-            self.source,
-            self.backup,
-            self.authority,
-            fence.digest,
-            fence.pin,
-            json.dumps(receivers),
+            INTERRUPT,
+            "--repo-root",
+            ".",
+            *args,
+            plan=receivers,
+            fail=True,
         )
+        require(
+            not self.authority.exists()
+            and json.loads((self.source / "fleet.json").read_bytes())[
+                "cutover"
+            ].startswith("sealed-"),
+            "missing interrupted seal",
+        )
+        rejected = self.run(
+            self.primary,
+            LAUNCH,
+            "--operator",
+            "migration",
+            "rollback",
+            *self.consent,
+            fail=True,
+        )
+        require(b"migration.stale_fence" in rejected, "rollback after seal")
+        altered = json.loads(json.dumps(receivers))
+        altered[self.lane["AOS_AGENT"]]["identity"] = "other"
+        rejected = self.run(self.primary, LAUNCH, *args, plan=altered, fail=True)
+        require(b"migration.stale_fence" in rejected, "new plan after seal")
+        promoted = json.loads(self.run(self.primary, LAUNCH, *args, plan=receivers))
+        require(
+            promoted["phase"] == "paused" and promoted["replaced"] == len(receivers),
+            "unexpected publication",
+        )
+        rejected = self.run(
+            self.primary,
+            LAUNCH,
+            "--operator",
+            "migration",
+            "rollback",
+            *self.consent,
+            fail=True,
+        )
+        require(b"migration.authority_exists" in rejected, "rollback after publication")
         self.check_stale()
         actor = {
             "AOS_SEAT": self.lane["AOS_AGENT"],
@@ -604,7 +659,7 @@ esac
         for key in ("aos", package.ADAPTER, "runtime.lock", "runtime.sha256"):
             shutil.copy2(self.primary / HOME / key, self.stale / HOME / key)
         shutil.copytree(self.primary / HOME / "runtime", self.stale / HOME / "runtime")
-        require(package.verify(self.stale) == fence.pin, "linked pin mismatch")
+        require(package.verify(self.stale) == self.pin, "linked pin mismatch")
         linked = json.loads(
             self.run(self.stale, LAUNCH, "call", "inbox.list", "{}", actor=actor)
         )

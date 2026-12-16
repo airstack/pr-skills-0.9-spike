@@ -1,4 +1,4 @@
-"""Restricted authority publication for the isolated rehearsal. No CLI binding."""
+"""Publish paused state only after verifying the staged fence and successor plan."""
 
 import os
 from pathlib import Path
@@ -12,6 +12,7 @@ from aos.core.api import Name, Wire
 from aos.core.preflight import previous_stores
 from aos.core.registry import digest
 from aos.plugins import decode, inbox, seats
+from aos.plugins.runtime.inspection import check_package
 
 from .fence import locked, replace
 from .restore import populate
@@ -158,7 +159,7 @@ def promote(
     checkout,
     repository,
     node,
-    verified_node,
+    lookup,
     successors,
     recheck_queued=False,
 ):
@@ -167,7 +168,7 @@ def promote(
     selected = registry()
     require(selected.writer == "aos.1-" + fence.pin, "writer_pin")
     require(
-        node and node == verified_node and enrollment.location(checkout) == destination,
+        node and enrollment.location(checkout) == destination,
         "repository_mismatch",
     )
     require(
@@ -182,7 +183,9 @@ def promote(
         not report(snapshot)["recheck_queued"] or recheck_queued is True,
         "recheck_ack_required",
     )
+    require(check_package(checkout, selected.writer) == "ok", "package_mismatch")
     receivers = msgspec.convert(successors, dict[Name, Successor])
+    require(set(receivers) == set(snapshot.fleet["seats"]), "successors_incomplete")
     seal = "sealed-" + digest(
         [repository, node, selected.pin, enrollment.host(), receivers]
     )
@@ -204,6 +207,8 @@ def promote(
         meta = enrollment.stage(
             stage, destination, repository, node, selected, decode, populate=fill
         )
+        # The only remote read happens after all local checks, outside either lock.
+        require(lookup(repository) == node, "repository_mismatch")
         with locked(fence.source):
             current, _ = fence.verify(phase)
             validate(fence, snapshot)

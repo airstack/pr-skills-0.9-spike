@@ -71,6 +71,10 @@ class Begin(Wire):
     evidence: Evidence | None = None
 
 
+class Renew(Begin, kw_only=True):
+    after_renewal: Rev
+
+
 class Reconcile(Wire):
     pr: Number
     head: Head

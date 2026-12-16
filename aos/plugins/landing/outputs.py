@@ -16,6 +16,12 @@ class Granted(Wire):
     duration_ms: Number
 
 
+class Renewed(Wire):
+    generation: Number
+    renewals: Number
+    remaining_ms: Number
+
+
 class Begun(Wire):
     pr: Number
     generation: Number
@@ -34,6 +40,7 @@ class Status(Wire):
     generation: int
     plan: Name | None
     remaining_ms: int
+    renewals: int
 
 
 class Withdrawn(Wire):

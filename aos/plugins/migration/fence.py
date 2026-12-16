@@ -1,4 +1,4 @@
-"""Internal rehearsal of the v0.8.5 fleet.lock protocol. No live CLI surface."""
+"""Protect the old v0.8.5 writer with a verified backup and fleet.lock."""
 
 import fcntl
 import json

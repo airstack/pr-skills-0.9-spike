@@ -63,3 +63,58 @@ aos --repo-root . --operator pr review-package 7 --repo org/repo --head "$sha"
 
 Stack, collision and review-package checks currently require open PRs from
 the same repository. A failed or partial read gives no approval signal.
+
+## Local advisory checks
+
+These commands read local inputs. Neither records an approval, modifies
+a grant, waives a landing gate or contacts GitHub. Both print JSON.
+Invalid arguments and unreadable inputs exit 2.
+
+### Resolution merges
+
+Run in the checkout with the relevant commits already present. Specify
+the PR's own base, including for a stacked PR. With `--repo-root`, the
+command uses the enrolled primary checkout.
+
+```sh
+aos pr resolution --scope HEAD --base origin/main
+aos pr resolution "$signed" "$resolved" --base origin/main --out read.diff
+```
+
+- Scope returns `AUTHOR` with the conflict paths or `NONE`.
+- Verification requires the signed commit as first parent and a second
+  parent on the specified base. A different shape returns `STOP` and
+  exits 1. Other results exit 0.
+- Git replays the merge in a temporary object store. `extra` names hand
+  edits outside the conflicts, including whole-file reversions that a
+  combined Git diff can omit. `CLEAN` means the changed lines over the
+  second parent match the reviewed changes from the common ancestor.
+  `READ` lists paths needing inspection. `--out` creates a new private
+  file containing both diffs only for a `READ` result.
+
+Use Git 2.38 or newer, SHA-1 repositories and built-in merge drivers.
+Replay refuses custom merge normalization, non-UTF-8 or multiline paths,
+more than 256 paths per list or a review report above 16 MiB. Non-text
+hand edits need manual inspection. There is no automatic fetch.
+
+### Known gate failures
+
+```sh
+aos pr known-red --log gate.log \
+  --entry 'tests/test_a.py::TestCase::test_one::expected 10 items'
+```
+
+Pass one complete UTF-8 gate log, or `--log -` for stdin. The limit is
+8 MiB and 100,000 lines. Repeat `--entry` up to 256 times. Each entry
+needs the file path, exact test name (including a Vitest suite chain)
+and at least ten characters from its failure message. The runner must
+print one untagged `GATE-PARTS|py,web` plan after all test output and one
+result per part, such as `GATE-PART|py|fail` and `GATE-PART|web|pass`.
+Use `-` for a stream without a shard prefix.
+
+Exit 0 means every observed failed test matched and the part results
+and run summaries agree. `matched` and `not_seen` use one-based entry
+positions. Exit 1 reports a discrepancy, an unmatched failure or no
+verified failed tests. Only pytest and Vitest formats are recognized.
+A separate non-test failure inside an already failing part can be
+invisible to this parser. Keep the original log for diagnosis.

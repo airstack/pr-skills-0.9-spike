@@ -6,7 +6,7 @@ from aos.plugins.rounds.rules import require_provider
 
 from . import selection
 from .eligibility import active_seat, check_queue, eligible
-from .inputs import Begin, Claim, Enqueue, Reconcile, Select
+from .inputs import Begin, Claim, Enqueue, Reconcile, Renew, Select
 
 LEASE = "landing/lease"
 DURATION_MS = 60_000
@@ -108,6 +108,7 @@ def claim(ctx: Context, request: Claim) -> dict:
             "execution": request.execution,
             "expires_ms": expires,
             "granted_ms": ctx.now_ms,
+            "renewals": 0,
             "plan": request.plan,
         },
     )
@@ -126,12 +127,15 @@ def _current(ctx: Context, request: Begin | Reconcile) -> dict:
     return lease
 
 
-def begin(ctx: Context, request: Begin) -> dict:
-    """Persist an uncertain intent before any simulated attempt."""
+def _checked_grant(ctx: Context, request: Begin) -> dict:
+    """Commit before the existing deadline even when staging an extension."""
     lease = _current(ctx, request)
-    if lease["phase"] != "claimed":
+    if lease["phase"] != "claimed" or lease.get("effect"):
         raise Refused("landing.reconcile_required")
-    if not lease["granted_ms"] <= ctx.now_ms < lease["expires_ms"]:
+    if (
+        lease.get("reminded")
+        or not lease["granted_ms"] <= ctx.now_ms < lease["expires_ms"]
+    ):
         raise Refused("landing.expired")
     if (lease["merger"], lease["execution"]) != (ctx.actor.seat, ctx.actor.execution):
         raise Refused("landing.wrong_receiver")
@@ -146,6 +150,38 @@ def begin(ctx: Context, request: Begin) -> dict:
         or ctx.get("seat/" + root)["execution"] != lease["root_execution"]
     ):
         raise Refused("landing.wrong_root")
+    return lease
+
+
+def renew(ctx: Context, request: Renew) -> dict:
+    """Restart a single window. Retrying the same counter cannot add time."""
+    lease = _checked_grant(ctx, request)
+    root, batch = selection.candidates(ctx, 1)
+    if root != lease["root"] or not batch or batch[0]["pr"] != request.pr:
+        raise Refused("landing.not_next")
+    count = lease.get("renewals", 0)
+    if request.after_renewal == count and count < 2**63 - 1:
+        count += 1
+        lease = {
+            **lease,
+            "renewals": count,
+            "granted_ms": ctx.now_ms,
+            "expires_ms": ctx.now_ms + DURATION_MS,
+        }
+        ctx.put(LEASE, lease)
+    elif request.after_renewal != count - 1:
+        raise Refused("landing.stale_renewal")
+    return {
+        "generation": lease["generation"],
+        "renewals": count,
+        "remaining_ms": lease["expires_ms"] - ctx.now_ms,
+    }
+
+
+def begin(ctx: Context, request: Begin) -> dict:
+    """Persist an uncertain intent before any simulated attempt."""
+    lease = _checked_grant(ctx, request)
+    root = lease["root"]
     ctx.put(LEASE, {**lease, "phase": "uncertain"})
     ctx.notify(f"seat/{root}", "landing.reconcile", f"pr/{request.pr}")
     return {"pr": request.pr, "generation": request.generation, "phase": "uncertain"}
@@ -257,7 +293,10 @@ def status(ctx, request):
     phase = lease["phase"] if selected else row.get("phase", "idle")
     remaining = 0
     if phase == "claimed":
-        if lease["granted_ms"] <= ctx.now_ms < lease["expires_ms"]:
+        if (
+            not lease.get("reminded")
+            and lease["granted_ms"] <= ctx.now_ms < lease["expires_ms"]
+        ):
             remaining = lease["expires_ms"] - ctx.now_ms
         else:
             phase = "expired"
@@ -267,6 +306,7 @@ def status(ctx, request):
         "generation": lease.get("generation", 0),
         "plan": row.get("plan"),
         "remaining_ms": remaining,
+        "renewals": lease.get("renewals", 0) if selected else 0,
     }
 
 

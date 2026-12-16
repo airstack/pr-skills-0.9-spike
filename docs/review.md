@@ -81,6 +81,23 @@ the first grant. Read `landing status PR` to inspect the grant. A grant
 lasts sixty seconds. A merge needs over twenty seconds of remaining
 clearance, lease and observation freshness.
 
+If verification is taking longer, the bound merger can renew a live
+grant **before the first merge attempt**. Allow time for a fresh GitHub
+read and the local commit before the existing deadline.
+
+```sh
+aos landing renew 7 --repo org/repo --head HEAD --issue 42 --plan ID \
+    --generation 1 --after-renewal 0
+```
+
+Use the `renewals` counter from `landing status PR`. It starts at zero for
+each generation. An intentional renewal resets the window to sixty seconds
+and leaves the generation, batch and receiver unchanged. Retry a lost reply
+with the **same** counter. That retry returns the time still left. An older
+counter, changed queue priority, hold, expired grant or uncertain outcome
+stops renewal. Thread clearance and local gate evidence expire separately.
+Renewal never changes a head or grants an exception for failing CI.
+
 Without `--publish`, `landing merge` checks readiness and performs no
 write. With it, the authority records one outstanding effect and moves
 the lease to uncertain before one SHA-pinned GitHub merge request. The

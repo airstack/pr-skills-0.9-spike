@@ -33,6 +33,7 @@ def attach(group, prefix=()):
             "activity",
             "schema",
             "setup",
+            "migration",
             "runtime",
             "read-files",
         }:

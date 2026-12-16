@@ -31,6 +31,50 @@ class Landing(unittest.TestCase):
         self.ctx.actor = self.director
         rules.claim(self.ctx, inputs.Claim(7, HEAD, "m", "run"))
 
+    def test_renewal_keeps_generation_and_original_commit_deadline(self):
+        c = self.ctx
+        c.actor = self.merger
+        first = inputs.Renew(7, HEAD, 1, after_renewal=0)
+        original = c.get(rules.LEASE)
+        c.now_ms += 31_000
+        c.valid_until_ms = None
+        refreshed = rules.renew(c, first)
+        self.assertEqual(c.valid_until_ms, original["expires_ms"])
+        self.assertEqual(
+            refreshed, {"generation": 1, "remaining_ms": 60_000, "renewals": 1}
+        )
+        current = c.get(rules.LEASE)
+        c.now_ms += 35_000
+        self.assertEqual(rules.renew(c, first)["remaining_ms"], 25_000)
+        self.assertEqual(c.get(rules.LEASE), current)
+        c.valid_until_ms = None
+        self.assertEqual(
+            rules.renew(c, inputs.Renew(7, HEAD, 1, after_renewal=1))["renewals"], 2
+        )
+        with self.assertRaisesRegex(Refused, "landing.stale_renewal"):
+            rules.renew(c, first)
+        c.now_ms += 60_000
+        with self.assertRaisesRegex(Refused, "landing.expired"):
+            rules.renew(c, inputs.Renew(7, HEAD, 1, after_renewal=2))
+        selection.remind(c, inputs.Empty())
+        c.now_ms -= 5_000
+        with self.assertRaisesRegex(Refused, "landing.expired"):
+            rules.renew(c, inputs.Renew(7, HEAD, 1, after_renewal=2))
+
+    def test_renewal_rechecks_current_receiver_and_queue_position(self):
+        c = self.ctx
+        req = inputs.Renew(7, HEAD, 1, after_renewal=0)
+        c.actor = Actor("m", "another", "merger")
+        with self.assertRaisesRegex(Refused, "landing.wrong_receiver"):
+            rules.renew(c, req)
+        c.actor = self.merger
+        c.put("review/6", c.get("review/7"))
+        c.put("landing/pr/6", c.get("landing/pr/7"))
+        c.put(selection.QUEUE, [6, 7])
+        with self.assertRaisesRegex(Refused, "landing.not_next"):
+            rules.renew(c, req)
+        self.assertEqual(c.get(rules.LEASE)["renewals"], 0)
+
     def test_grant_rechecks_controls_review_and_expiry(self):
         self.ctx.actor = self.merger
         begin = inputs.Begin(7, HEAD, 1)
