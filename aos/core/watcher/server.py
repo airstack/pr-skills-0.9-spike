@@ -108,7 +108,11 @@ class Watcher:
     async def observe(self):
         while not self.stop.is_set():
             await asyncio.sleep(TICK)
-            if not self.clients and monotonic() - self.last >= IDLE:
+            if (
+                not self.store.production
+                and not self.clients
+                and monotonic() - self.last >= IDLE
+            ):
                 self.stop.set()
                 return
             if self.waits or self.store.production:

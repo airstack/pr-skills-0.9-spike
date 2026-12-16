@@ -52,6 +52,10 @@ def sources(root, generation):
 
     return Sources(
         {
+            "supervision": (
+                5,
+                fenced(lambda a: a.provider_call("supervision.tick", {})),
+            ),
             "decisions": (5, fenced(lambda a: a.provider_call("decision.expire", {}))),
             "pulls": (60, fenced(refresh)),
             "board": (30, fenced(reconcile)),

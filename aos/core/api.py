@@ -133,11 +133,20 @@ class Context:
         self.ranges = {}
         self.pending_checks = {}
         self.read_pending = None
+        self.read_deliveries = None
+        self.delivery_version = None
         self.rotate_scopes = set()
         self.seen = {}
         self._original = {}
         self.changes = {}
         self.wakes = set()
+
+    def deliveries(self):
+        """Inspect unconsumed domain hints, checking their generation at commit."""
+        if self.read_deliveries is None:
+            raise Refused("delivery_reader_required")
+        self.delivery_version, rows = self.read_deliveries()
+        return rows
 
     def pending(self, subject):
         """Verify absence again at commit before retiring an obligation."""

@@ -40,6 +40,7 @@ It does not reconstruct the Git diff from the package.
 | Actor | Command | Required evidence |
 | --- | --- | --- |
 | Owner | `landing enqueue` | Current verification, plan and primary issue |
+| Operator | `landing gates` | Explicit approval for configured checks and resolved public history, when present |
 | Root | `thread guard` | Merger and root execution with current thread clearance |
 | Root | `landing claim` | Fresh evidence, named merger execution and last generation, initially zero |
 | Merger | `landing merge` | Plan, head, generation, issues, public owner signoff and live clearance |
@@ -63,6 +64,50 @@ destination leaves the grant blocked for investigation. Expiry alone
 never frees the grant. The separate `landing begin` command is a
 simulation step and is unnecessary for publication.
 
+## Local checks before the grant
+
+Run `landing gates` after enqueue and before claim when local checks
+or resolved public holds or findings are present. The preview includes
+the PR head, trusted base, signoff digest, concrete argument lists and
+resolution IDs. Inspect the named commands, PR code and resolution
+comments. Only a local operator can accept the preview. This approval
+allows the runner to execute PR code. Never approve an untrusted head.
+
+```sh
+aos --repo-root . --operator landing gates 7 --repo org/repo --head HEAD --issue 42 --plan ID
+```
+
+Repeat with `--approve KEY` using that preview's `gate_key`. The adapter
+reads the destination again and refuses any change to the plan. The
+check result expires in one hour. A new attempt immediately invalidates
+any previous success. Long runs may require refreshing the scheduler
+before recording a result. No watcher runs local commands.
+
+The trusted base's `pr-skills.env` can set `AOS_VERIFY_CMD` to a
+repository-relative executable taking the PR number and head SHA.
+When it sets `AOS_GATE_RUNNER`, commit an allowlist at
+`.aos-pr-skills/config/gates.json` in that same base.
+
+```json
+{"aos":1,"commands":{"unit":"just test","docs":"just docs"},"required":["unit"]}
+```
+
+The runner receives PR number, SHA and each approved command as a
+separate argument. The owner can require extra IDs with
+`tag signoff --gate docs`. Raw PR text never supplies commands.
+The working tree must be clean, the primary checkout must be at
+the trusted base and each executable must match its committed bytes.
+Only exit zero with a final `RESULT: OK` or `RESULT: PASS` counts.
+A configured runner with no approved gates stops the landing.
+
+A hold requires a strictly later clear by the same seat and login.
+A finding requires a later acknowledgment by the signing owner
+naming its numeric ID. Cross-seat clears, ambiguous ordering and
+missing evidence stop the merge. An operator must approve even
+a fully resolved history because seats may share a GitHub account.
+The approval covers the IDs, logins, times and content digests.
+An edit requires a new approval.
+
 ## Conservative limits
 
 - The reader refuses partial GitHub responses. Classification supports
@@ -72,11 +117,10 @@ simulation step and is unnecessary for publication.
 - Landing requires the current default branch tip as merge base, a clean
   merge state and successful head checks. The adapter never starts CI,
   rebases, updates a branch or waives missing checks. Manual CI waits
-  for a human. A configured local gate runner blocks publication until
-  the adapter can verify its evidence.
+  for a human.
 - The PR body and GitHub closing links must agree with the assigned
   issues. A commit cannot close extra issues. Unresolved threads,
-  ambiguous tags, public hold or finding history, and later discussion
+  ambiguous tags, unverified holds or findings, and later discussion
   other than a review release require investigation.
 - Only the PR head is a GitHub merge precondition. Policy, base, CI,
   discussion and controls can change between the final read and the

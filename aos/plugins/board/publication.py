@@ -4,6 +4,7 @@ from aos.core.api import Name, Operation, Refused, Wire
 from aos.core.registry import digest
 from aos.core.types import Number
 from aos.plugins import effects
+from aos.plugins.controls import guard
 
 from . import orders
 
@@ -39,6 +40,33 @@ def intent(ctx, p):
         ):
             raise Refused("board.intent_reused")
         return {k: prior[k] for k in ("board", "marker", "phase", "comment")}
+    active = ctx.get("board-state/current")
+    if ctx.get("board-state/transition") or (active and active["board"] != p.board):
+        raise Refused("board.rotation_in_progress")
+    sender = ctx.get("seat/" + ctx.actor.seat)
+    lanes = []
+    if p.lane == "all":
+        if ctx.actor.role != "director":
+            raise Refused("board.wrong_lane")
+        for name, record in ctx.scan("lane/").items():
+            child = ctx.get("seat/" + record["seat"])
+            if child["active"] and child["parent"] == ctx.actor.seat:
+                lane = name.split("/", 1)[1]
+                guard(ctx, lane=lane, action="post")
+                if ctx.get("freeze-lane/" + lane):
+                    raise Refused("handoff.frozen_lane")
+                lanes.append(lane)
+        if not lanes:
+            raise Refused("board.no_active_lanes")
+    recipient = None
+    if ctx.actor.role == "coordinator":
+        recipient = sender["parent"]
+        if (
+            sender["lane"] != p.lane
+            or not recipient
+            or ctx.get("seat/" + recipient)["role"] != "director"
+        ):
+            raise Refused("board.wrong_lane")
     effect = effects.prepare(
         ctx,
         effects.Prepare(
@@ -61,6 +89,8 @@ def intent(ctx, p):
             **result,
             "effect": effect,
             "sender": ctx.actor.seat,
+            "recipient": recipient,
+            "lanes": lanes,
             "fingerprint": p.fingerprint,
             "lane": p.lane,
             "repo": p.repo,
@@ -104,7 +134,28 @@ def confirm(ctx, p):
     if not row["comment"]:
         ctx.delete("board-pending/" + p.marker)
         ctx.put(path, {**row, "phase": "confirmed", "comment": p.comment})
-    return orders.store_order(ctx, p)
+    if row.get("lanes"):
+        if not row["comment"]:
+            for lane in row["lanes"]:
+                key = "board/" + digest([p.marker, lane])
+                if ctx.get(key):
+                    raise Refused("board.conflicting_target")
+                ctx.put(
+                    key,
+                    {
+                        "board": p.board,
+                        "comment": p.comment,
+                        "lane": lane,
+                        "marker": p.marker,
+                        "read": False,
+                    },
+                )
+        return {"order": p.marker}
+    result = orders.store_order(ctx, p)
+    if row.get("recipient") and not row["comment"]:
+        key = "board/" + p.marker
+        ctx.put(key, {**ctx.get(key), "recipient": row["recipient"]})
+    return result
 
 
 operations = (
@@ -112,7 +163,7 @@ operations = (
         "board.prepare",
         Intent,
         intent,
-        ("director",),
+        ("director", "coordinator"),
         "board.publication.prepared",
         Attempt,
         internal=True,
@@ -122,7 +173,7 @@ operations = (
         "board.confirm",
         Confirmation,
         confirm,
-        ("director", "operator"),
+        ("director", "coordinator", "operator"),
         "board.directive.accepted",
         orders.Accepted,
         internal=True,

@@ -1,6 +1,7 @@
 import click
+import msgspec
 
-from aos.core.api import Refused
+from aos.core.api import Name, Refused
 from aos.core.context import deliver
 from aos.core.registry import digest
 from aos.plugins.board.github import GitHub
@@ -11,9 +12,15 @@ from aos.plugins.rounds.github import observe
 @click.command()
 @observed
 @click.option("--plan", required=True)
+@click.option(
+    "--gate",
+    "gates",
+    multiple=True,
+    help="Additional approved gate name to require before merge.",
+)
 @click.option("--publish", is_flag=True)
 @click.pass_obj
-def signoff(workspace, pr, repo, issues, head, plan, publish):
+def signoff(workspace, pr, repo, issues, head, plan, gates, publish):
     """Publish one verified PR owner signoff at an exact head and plan.
 
     Example
@@ -26,7 +33,9 @@ def signoff(workspace, pr, repo, issues, head, plan, publish):
     login = forge.api("user")["login"]
     with workspace.authority() as authority:
         actor = authority.caller.seat
-        tag = f"<!-- @aos action=signoff skill=pr-owner agent={actor} head={head} plan={plan} v=2 -->"
+        approved = sorted(set(msgspec.convert(gates, tuple[Name, ...])))
+        fields = " gates=" + ",".join(approved) if approved else ""
+        tag = f"<!-- @aos action=signoff skill=pr-owner agent={actor} head={head} plan={plan}{fields} v=2 -->"
         text = f"Review complete at {head}.\n\n{tag}"
         payload = {
             "pr": pr,

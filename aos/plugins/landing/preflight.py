@@ -6,6 +6,8 @@ from aos.core.api import Refused
 from aos.core.registry import digest
 from aos.plugins.rounds.github import ENV, _file
 
+from . import gates, resolutions
+
 QUERY = """
 query Landing($org:String!, $repo:String!, $pr:Int!) {
   repository(owner:$org, name:$repo) {
@@ -134,25 +136,11 @@ def signoff(row, plan):
             activity.append(
                 (max(item[field], item["updatedAt"]), key, item, _tag(item["body"]))
             )
-    signed = None
-    holds = set()
-    findings = {}
-    for stamp, channel, item, tag in sorted(
-        activity, key=lambda event: (event[0], event[2]["url"])
-    ):
-        action = tag.get("action")
-        agent = tag.get("agent")
-        if action == "hold":
-            holds.add(agent)
-        elif action == "hold-clear":
-            # An unverified release cannot prove another user's hold has lifted.
-            raise Refused("landing.verify_public_hold_history")
-        elif action == "finding":
-            findings[item["url"]] = agent
-        elif action == "signoff":
-            signed = stamp, channel, item, tag
-    if holds or findings:
-        raise Refused("landing.verify_public_hold_or_finding")
+    activity.sort(key=lambda event: (event[0], event[2]["url"]))
+    signed = next(
+        (item for item in reversed(activity) if item[3].get("action") == "signoff"),
+        None,
+    )
     if not signed:
         raise Refused("landing.missing_signoff")
     stamp, channel, item, tag = signed
@@ -170,16 +158,17 @@ def signoff(row, plan):
             and fields.get("action") != "review-release"
         ):
             raise Refused("landing.activity_after_signoff")
-    # GraphQL databaseId is a signed Int. GitHub issue comments can exceed it.
-    comment = re.search(r"#issuecomment-([1-9]\d*)$", item["url"])
-    if not comment:
-        raise Refused("landing.unverified_comment_id")
-    return {
-        "owner": tag["agent"],
-        "comment": int(comment[1]),
-        "login": item["author"]["login"],
-        "body": digest(item["body"]),
-    }
+    proof = resolutions.resolved(activity, tag["agent"], item["author"]["login"])
+    return (
+        {
+            "owner": tag["agent"],
+            "comment": resolutions.comment_id(item["url"]),
+            "login": item["author"]["login"],
+            "body": digest(item["body"]),
+        },
+        tag["gates"].split(",") if "gates" in tag else [],
+        proof,
+    )
 
 
 def policy(forge, base):
@@ -187,7 +176,7 @@ def policy(forge, base):
     cfg = {}
     for line in env.splitlines():
         if not re.match(
-            r"^\s*(?:export\s+)?(?:AOS_MERGE_CI_START|AOS_MERGE_ASIS_CI|AOS_BASE_BRANCH|AOS_GATE_RUNNER)\b",
+            r"^\s*(?:export\s+)?(?:AOS_MERGE_CI_START|AOS_MERGE_ASIS_CI|AOS_BASE_BRANCH|AOS_GATE_RUNNER|AOS_VERIFY_CMD)\b",
             line,
         ):
             continue
@@ -199,12 +188,10 @@ def policy(forge, base):
         "AOS_MERGE_ASIS_CI", "no"
     ) not in ("yes", "no"):
         raise Refused("landing.invalid_policy")
-    if cfg.get("AOS_GATE_RUNNER"):
-        raise Refused("landing.local_gate_evidence_required")
     return cfg
 
 
-def inspect(forge, pr, head, plan, evidence):
+def inspect(forge, pr, head, plan, evidence, *, details=None):
     org, repo = forge.repo.split("/")
     try:
         cfg = policy(forge, evidence.base)
@@ -240,6 +227,12 @@ def inspect(forge, pr, head, plan, evidence):
         ):
             raise Refused("landing.not_ready")
         closing(row, forge.repo, evidence.issues)
-        return signoff(row, plan)
+        signed, required, proof = signoff(row, plan)
+        job = gates.build(forge, evidence, pr, plan, signed, cfg, required, proof)
+        if job:
+            signed["gate_key"] = digest(job)
+            if details is not None:
+                details.update(job)
+        return signed
     except (KeyError, IndexError, ValueError, TypeError, AttributeError) as exc:
         raise Refused("landing.invalid_github_evidence") from exc

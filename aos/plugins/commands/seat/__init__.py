@@ -1,0 +1,24 @@
+import click
+
+from .bind import bind
+from .continue_ import continue_
+from .retire import retire
+from .status import status
+
+
+@click.group()
+def seat():
+    """Bind, inspect, replace and retire fleet receivers.
+
+    Example
+      aos seat bind --help
+    """
+
+
+for subcommand in (
+    bind,
+    status,
+    continue_,
+    retire,
+):
+    seat.add_command(subcommand)

@@ -64,6 +64,8 @@ class Authority:
             op = self.registry.operations.get(request.op)
             if op is None:
                 raise Refused("unknown_operation")
+            if self.store.readonly and op.kind != "read":
+                raise Refused("read_only")
             if op.internal and not provider:
                 raise Refused("provider_required")
             if op.v != request.v:
@@ -140,6 +142,7 @@ class Authority:
         )
         ctx.provider = provider
         ctx.read_pending = state.pending
+        ctx.read_deliveries = state.deliveries
         with state.db as db:
             db.execute(
                 f"PRAGMA busy_timeout={max(0, int((deadline - monotonic()) * 1000))}"
@@ -233,6 +236,7 @@ class Authority:
                         "reason": reason,
                         "subject": subject,
                         "root": trace,
+                        "at_ms": ctx.now_ms,
                         "key": key,
                     }
                 ),

@@ -22,6 +22,7 @@ from .plugins import (
     runtime,
     scheduler,
     seats,
+    supervision,
     tags,
     threads,
     watch,
@@ -29,6 +30,12 @@ from .plugins import (
 )
 
 bundled = (
+    Plugin(
+        "local-supervision",
+        "supervision",
+        supervision.operations,
+        requires=("watch", "seat", "control"),
+    ),
     Plugin(
         "local-issues", "issue", issues.operations, requires=("scheduler", "effect")
     ),

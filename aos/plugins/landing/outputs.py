@@ -48,3 +48,8 @@ class Publication(Wire):
     effect: Name | None
     merge_sha: Head | None = None
     open_issues: tuple[Number, ...] = ()
+
+
+class Validated(Wire):
+    gate_key: Name
+    expires_ms: Number | None

@@ -1,0 +1,22 @@
+from typing import get_args
+
+import click
+
+from aos.plugins.seats import Role
+
+from .._shared import command, required, routing, scope
+
+bind = command(
+    "seat.bind",
+    "Bind SEAT to one execution. Only an operator can create a root.",
+    "seat bind d --role director --identity lead --execution d1 --route t3:abc --routing-verified",
+    click.argument("seat"),
+    required("execution", "Exact execution ID."),
+    required("role", "Seat role.", type=click.Choice(get_args(Role))),
+    required("identity", "Stable identity used for review independence."),
+    click.option("--parent", help="Supervising seat for a child."),
+    *scope(),
+    *routing(),
+    click.option("--model", help="Canonical assigned model ID."),
+    click.option("--effort", help="Approved effort."),
+)

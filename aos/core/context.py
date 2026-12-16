@@ -43,11 +43,14 @@ class Workspace:
         return None if self.caller == OPERATOR else self.caller
 
     @contextmanager
-    def authority(self):
-        self.root.parent.mkdir(exist_ok=True, mode=0o700)
+    def authority(self, *, readonly=False):
+        if not readonly:
+            self.root.parent.mkdir(exist_ok=True, mode=0o700)
         config = self.root / "plugins.json"
         selected = self.registry(config.read_bytes() if config.exists() else None)
-        with closing(Store(self.root, self.decode, self.history)) as store:
+        with closing(
+            Store(self.root, self.decode, self.history, readonly=readonly)
+        ) as store:
             if self.managed and not store.production:
                 raise Refused("fleet.unenrolled")
             yield Authority(store, selected, self.caller)

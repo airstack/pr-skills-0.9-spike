@@ -37,3 +37,4 @@ class Notification(
     subject: str
     root: UUID
     key: str
+    at_ms: int = 0

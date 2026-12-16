@@ -15,12 +15,14 @@ from .plugins import decode
 from .plugins.board.commands import board
 from .plugins.board.repository import lookup
 from .plugins.capture.commands import commands as capture_commands
+from .plugins.commands import commands as domain_commands
 from .plugins.issues.commands import commands as issues_commands
 from .plugins.landing.commands import landing
 from .plugins.migration.commands import migration
 from .plugins.rounds.commands import review
 from .plugins.runtime.commands import commands as runtime_commands
 from .plugins.scheduler.commands import scheduler
+from .plugins.supervision.commands import commands as supervision_commands
 from .plugins.tags.commands import tag
 from .plugins.threads.commands import thread
 from .plugins.workspace.commands import commands as workspace_commands
@@ -58,7 +60,7 @@ from .plugins.workspace.commands import commands as workspace_commands
 )
 @click.pass_context
 def cli(ctx, workspace, history, actor, repo_root, operator):
-    """Explore offline fleet notifications. Commands return JSON.
+    """Run fleet operations. The default workspace is offline.
 
     Global options go before the command. Run COMMAND --help for examples.
     GitHub board publication requires --publish. Captures are never executed.
@@ -120,6 +122,8 @@ for command in (
     *workspace_commands,
     *runtime_commands,
     *issues_commands,
+    *supervision_commands,
+    *domain_commands,
     *core_commands,
     *capture_commands,
 ):

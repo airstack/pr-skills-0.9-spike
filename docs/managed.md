@@ -67,3 +67,17 @@ The [seat rules](seats.md) and [scheduler](scheduler.md) cover assignment
 and handoff. Use `aos schema` to inspect operation inputs, outputs, role
 checks and provider-only operations. Private evidence never belongs in
 public diagnostics or test fixtures.
+
+## Recovery
+
+A managed watcher keeps running between waits so missed deliveries can
+reach supervisors. Run `aos switch` for an independent read-only check.
+Use `aos watch-mode manual` to leave automatic waiting for this execution,
+or `aos watch-mode manual --fleet` as a supervisor to release all waiters.
+Use `auto` with the same scope to return to configured behavior. A pause
+retains ordinary hints and still delivers control notices. Follow the
+[supervision guide](supervision.md) for timing and alarm handling.
+
+See [board rotation](board.md), [issue work](issues.md), [review and landing](review.md),
+[model routing](runtime.md), [private workspaces](workspace.md) and
+[packaging](packaging.md) for the corresponding operations.

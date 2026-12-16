@@ -93,12 +93,8 @@ def host(create=False):
 
 
 def initialize(root, repository, node, registry, decode):
-    from .engine import Authority
-    from .identity import OPERATOR
     from .preflight import require_empty
-    from .store import Store
 
-    machine = host()
     require_empty(root.parent)
     if host_path().resolve().is_relative_to(root.parent):
         raise Refused("host.file_inside_git")
@@ -108,19 +104,34 @@ def initialize(root, repository, node, registry, decode):
         raise Refused("fleet.repository_required")
     with TemporaryDirectory(dir=root.parent, prefix=".aos-init-") as temp:
         staging = Path(temp) / "aos"
-        with closing(Store(staging, decode)) as store:
-            authority = Authority(store, registry, OPERATOR)
-            with store.db as db:
-                db.execute(
-                    "CREATE TABLE enrollment(singleton INTEGER PRIMARY KEY CHECK(singleton=1),host TEXT,repo TEXT,node TEXT,location TEXT,format INTEGER)"
-                )
-                db.execute(
-                    "INSERT INTO enrollment VALUES(1,?,?,?,?,1)",
-                    (machine, repository.lower(), node, str(root)),
-                )
-            meta = authority.state.describe()
-        (staging / "managed").write_text(meta["fleet"] + "\n")
+        meta = stage(staging, root, repository, node, registry, decode)
         staging.rename(root)
+    return meta
+
+
+def stage(staging, destination, repository, node, registry, decode, *, populate=None):
+    """Build an unpublished authority. The caller owns cutover checks and rename."""
+    from .engine import Authority
+    from .identity import OPERATOR
+    from .store import Store
+
+    machine = host()
+    if staging.exists() or staging.is_symlink() or not node or not repository:
+        raise Refused("fleet.invalid_staging")
+    with closing(Store(staging, decode)) as store:
+        authority = Authority(store, registry, OPERATOR)
+        with store.db as db:
+            db.execute(
+                "CREATE TABLE enrollment(singleton INTEGER PRIMARY KEY CHECK(singleton=1),host TEXT,repo TEXT,node TEXT,location TEXT,format INTEGER)"
+            )
+            db.execute(
+                "INSERT INTO enrollment VALUES(1,?,?,?,?,1)",
+                (machine, repository.lower(), node, str(destination)),
+            )
+        if populate is not None:
+            populate(authority)
+        meta = authority.state.describe()
+    (staging / "managed").write_text(meta["fleet"] + "\n")
     return meta
 
 

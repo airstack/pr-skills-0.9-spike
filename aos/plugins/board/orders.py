@@ -44,8 +44,22 @@ def store_order(ctx, p):
 
 
 def notify(ctx, op, p, result):
-    if "board/" + result["order"] in ctx.changes:
-        ctx.notify("lane/" + p.lane, "board.directive", "board/" + result["order"])
+    for key in list(ctx.changes):
+        if key.startswith("board/"):
+            row = ctx.get(key)
+            if target := row.get("recipient"):
+                ctx.notify("seat/" + target, "board.lane-report", key)
+            else:
+                ctx.notify("lane/" + row["lane"], "board.directive", key)
+
+
+def addressed(ctx, row):
+    if row.get("recipient"):
+        return ctx.actor.seat == row["recipient"]
+    return (
+        ctx.actor.role == "coordinator"
+        and row["lane"] == ctx.get("seat/" + ctx.actor.seat)["lane"]
+    )
 
 
 class Page(Wire):
@@ -68,9 +82,6 @@ class Details(Entry):
 
 
 def inbox(ctx, p):
-    lane = ctx.get("seat/" + ctx.actor.seat)["lane"]
-    if not lane:
-        raise Refused("board.no_lane")
     rows = [
         {
             "order": key.split("/", 1)[1],
@@ -78,7 +89,7 @@ def inbox(ctx, p):
             "comment": row["comment"],
         }
         for key, row in ctx.scan("board/").items()
-        if not row["read"] and row["lane"] == lane and row["comment"] > p.after
+        if not row["read"] and addressed(ctx, row) and row["comment"] > p.after
     ]
     rows.sort(key=lambda row: row["comment"])
     return {"orders": rows[:32], "more": len(rows) > 32}
@@ -86,9 +97,9 @@ def inbox(ctx, p):
 
 def lookup(ctx, p):
     row = ctx.get("board/" + p.order)
-    if not row or row["lane"] != ctx.get("seat/" + ctx.actor.seat)["lane"]:
+    if not row or not addressed(ctx, row):
         raise Refused("board.wrong_lane")
-    published = ctx.get("publication/" + p.order) or {}
+    published = ctx.get("publication/" + row.get("marker", p.order)) or {}
     return {
         "order": p.order,
         "board": row["board"],
@@ -104,8 +115,7 @@ def read(ctx, p):
 
     key = "board/" + p.order
     row = ctx.get(key)
-    actor = ctx.get("seat/" + ctx.actor.seat)
-    if not row or actor.get("lane") != row["lane"]:
+    if not row or not addressed(ctx, row):
         raise Refused("board.wrong_lane")
     ctx.put(key, {**row, "read": True})
     return {"order": p.order, "read": True}
@@ -116,7 +126,7 @@ operations = (
         "board.inbox",
         Page,
         inbox,
-        ("coordinator",),
+        ("coordinator", "director"),
         "board.inbox.inspected",
         Entries,
         kind="read",
@@ -125,7 +135,7 @@ operations = (
         "board.lookup",
         Read,
         lookup,
-        ("coordinator",),
+        ("coordinator", "director"),
         "board.order.inspected",
         Details,
         kind="read",
@@ -138,5 +148,12 @@ operations = (
         "board.directive.accepted",
         Accepted,
     ),
-    Operation("board.read", Read, read, ("coordinator",), "board.directive.read", Seen),
+    Operation(
+        "board.read",
+        Read,
+        read,
+        ("coordinator", "director"),
+        "board.directive.read",
+        Seen,
+    ),
 )

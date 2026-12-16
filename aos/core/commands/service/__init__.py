@@ -5,7 +5,7 @@ from .watcher import watcher
 
 @click.group()
 def service():
-    """Manage offline workspace services.
+    """Inspect and control shared fleet services.
 
     \b
     Example

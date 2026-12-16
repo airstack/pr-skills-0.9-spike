@@ -2,6 +2,7 @@
   "aos": 1,
   "slots": {
     "protocol": "local-protocol",
+    "supervision": "local-supervision",
     "seat": "local-seats",
     "control": "local-controls",
     "review": "local-review",

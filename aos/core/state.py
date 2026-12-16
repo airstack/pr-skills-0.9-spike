@@ -14,6 +14,9 @@ class Conflict(Exception):
 class State:
     def __init__(self, db, pin):
         self.db = db
+        if db.execute("PRAGMA query_only").fetchone()[0]:
+            self.load()
+            return
         if db.execute("PRAGMA journal_mode").fetchone()[0] != "wal":
             db.execute("PRAGMA journal_mode=WAL")
         db.execute("PRAGMA synchronous=FULL")
@@ -26,15 +29,36 @@ class State:
             CREATE TABLE IF NOT EXISTS receipt(
                 key BLOB PRIMARY KEY, rev INTEGER, refs BLOB, result BLOB) WITHOUT ROWID;
         """)
+        if not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='delivery_version'"
+        ).fetchone():
+            # Acks can change pending work without advancing the domain revision.
+            # The writer verifies one counter instead of rescanning every waiter.
+            with db:
+                db.execute("BEGIN IMMEDIATE")
+                db.execute(
+                    "CREATE TABLE IF NOT EXISTS delivery_version(singleton INTEGER PRIMARY KEY CHECK(singleton=1), revision INTEGER NOT NULL)"
+                )
+                db.execute("INSERT OR IGNORE INTO delivery_version VALUES(1,0)")
+                for action in ("INSERT", "DELETE", "UPDATE"):
+                    db.execute(f"""CREATE TRIGGER IF NOT EXISTS pending_{action} AFTER {action} ON pending
+                        BEGIN UPDATE delivery_version SET revision=revision+1; END""")
         if not db.execute("SELECT 1 FROM authority").fetchone():
             with db:
                 db.execute(
                     "INSERT OR IGNORE INTO authority VALUES(1,?,?,1,?,0)",
                     (str(uuid4()), str(uuid4()), pin),
                 )
-        self.fleet, self.producer, self.epoch, self.pin = db.execute(
+        self.load()
+
+    def load(self):
+        row = self.db.execute(
             "SELECT fleet,producer,epoch,pin FROM authority"
         ).fetchone()
+
+        if row is None:
+            raise Refused("fleet.missing_authority")
+        self.fleet, self.producer, self.epoch, self.pin = row
 
     def read(self, key):
         return read_resource(self.db, key)
@@ -44,6 +68,34 @@ class State:
             "SELECT key,rev,body FROM resource WHERE key>=? AND key<?",
             (prefix, prefix[:-1] + "0"),
         ).fetchall()
+
+    def delivery_version(self):
+        return self.db.execute("SELECT revision FROM delivery_version").fetchone()[0]
+
+    def deliveries(self):
+        from uuid import UUID
+
+        import msgspec
+
+        rows = []
+        for token, scope, raw, rev in self.db.execute("""
+            SELECT p.id,p.scope,f.body,coalesce(r.rev,0)
+            FROM pending p JOIN fact f USING(key)
+            LEFT JOIN resource r ON r.key=substr(p.key,6,instr(p.key,'#')-6)
+            WHERE p.key GLOB 'wake/*' ORDER BY p.rowid
+        """):
+            signal = msgspec.json.decode(raw)
+            rows.append(
+                {
+                    "id": str(UUID(bytes=token)),
+                    "scope": scope,
+                    "subject": signal["subject"],
+                    "reason": signal["reason"],
+                    "rev": rev,
+                    "at_ms": signal.get("at_ms", 0),
+                }
+            )
+        return self.delivery_version(), rows
 
     def pending(self, subject):
         prefix = "wake/" + subject
@@ -74,6 +126,11 @@ class State:
 
     def commit(self, ctx, key, result, signals, deadline):
         with self.writing(deadline) as db:
+            if (
+                ctx.delivery_version is not None
+                and ctx.delivery_version != self.delivery_version()
+            ):
+                raise Conflict
             for subject, present in ctx.pending_checks.items():
                 if self.pending(subject) != present:
                     raise Conflict

@@ -3,6 +3,7 @@ import click
 from .begin import begin
 from .claim import claim
 from .enqueue import enqueue
+from .gates import gates
 from .merge import merge
 from .reconcile import reconcile
 
@@ -16,5 +17,5 @@ def landing():
     """
 
 
-for command in (enqueue, claim, begin, merge, reconcile):
+for command in (enqueue, gates, claim, begin, merge, reconcile):
     landing.add_command(command)

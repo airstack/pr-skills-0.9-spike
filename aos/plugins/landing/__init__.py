@@ -2,9 +2,39 @@
 
 from aos.core.api import Operation
 
-from . import inputs, outputs, publication, rules
+from . import inputs, outputs, publication, rules, validation
 
 operations = (
+    Operation(
+        "landing.check",
+        inputs.Validate,
+        validation.preview,
+        ("operator",),
+        "landing.gates.inspected",
+        outputs.Validated,
+        kind="read",
+        internal=True,
+    ),
+    Operation(
+        "landing.checking",
+        inputs.GateAttempt,
+        validation.start,
+        ("operator",),
+        "landing.gates.started",
+        outputs.Validated,
+        internal=True,
+        replay="resource",
+    ),
+    Operation(
+        "landing.checked",
+        inputs.GateAttempt,
+        validation.passed,
+        ("operator",),
+        "landing.gates.verified",
+        outputs.Validated,
+        internal=True,
+        replay="resource",
+    ),
     Operation(
         "landing.preflight",
         inputs.Publication,

@@ -10,7 +10,7 @@ from aos.core.types import Head
 from aos.plugins import effects
 from aos.plugins.rounds.github import observe
 
-from . import preflight, rules
+from . import preflight, rules, validation
 
 # gh has a 15s hard timeout. Reserve an extra five seconds for process overhead.
 BUDGET_MS = 20_000
@@ -36,13 +36,7 @@ def _authorize(ctx, p):
     if root != lease["root"]:
         raise Refused("landing.wrong_root")
     guard_merge(ctx, p.pr, root, ctx.actor.seat)
-    saved = ctx.get(f"signoff/{p.pr}") or {}
-    current = {**msgspec.to_builtins(p.signoff), "head": p.head, "plan": p.plan}
-    if (
-        any(saved.get(k) != v for k, v in current.items())
-        or p.signoff.owner != ctx.get(f"landing/pr/{p.pr}")["owner"]
-    ):
-        raise Refused("landing.signoff_mismatch")
+    validation.require(ctx, p)
     if ctx.get(f"effects/pr/{p.pr}"):
         raise Refused("landing.unresolved_effect")
     if ctx.valid_until_ms - ctx.now_ms <= BUDGET_MS:

@@ -121,7 +121,7 @@ flowchart LR
 The watcher checks SQLite's data version every 200 ms while clients wait.
 Each client registers before checking its scope. A disconnected client drops
 its wait. Another wait can restart a crashed service and recover the same
-unacknowledged ID while the subject remains current. The service exits after 60 idle seconds. Explicit stop
+unacknowledged ID while the subject remains current. Offline services exit after 60 idle seconds. An enabled managed watcher stays available for supervisor escalation. Explicit stop
 ends active waits with a manual check message.
 
 This experiment assumes a trusted local user, a short checkout path for Unix

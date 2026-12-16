@@ -79,7 +79,7 @@ def verify(issue, state):
     return number
 
 
-def publish(authority, forge, lane, body, intent):
+def publish(authority, forge, lane, body, intent, *, report=False):
     if not body.strip() or len(body.encode()) > 32000 or "<!-- aos " in body:
         raise Refused("board.invalid_body")
     state = authority.state
@@ -88,12 +88,19 @@ def publish(authority, forge, lane, body, intent):
     if not login:
         raise Refused("board.author_required")
     marker = digest(
-        [state.fleet, state.epoch, forge.repo, authority.caller.seat, intent]
+        [state.fleet, state.epoch, forge.repo, authority.caller.seat, intent, lane]
     )
     tag = f"<!-- aos directive={state.fleet}:{marker} lane={lane} -->"
     if "<!-- @aos" in body:
         raise Refused("board.invalid_body")
-    action = f"<!-- @aos action=directive skill=pr-director agent={authority.caller.seat} lane={lane} v=2 -->"
+    seat = authority.call("seat.status", {"seat": authority.caller.seat})
+    if seat.exit_code:
+        return seat
+    role = "coordinator" if report else "director"
+    if seat.data["role"] != role:
+        raise Refused("board.sender_mismatch")
+    kind = "lane-report" if report else "directive"
+    action = f"<!-- @aos action={kind} skill=pr-{role} agent={authority.caller.seat} lane={lane} v=2 -->"
     text = action + "\n" + body.rstrip() + "\n\n" + tag
     payload = {
         "board": current,

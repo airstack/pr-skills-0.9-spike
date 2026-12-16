@@ -56,6 +56,7 @@ class PublicSignoff(Wire):
     comment: Number
     login: Name
     body: Name
+    gate_key: Name | None = None
 
 
 class Publication(Wire):
@@ -65,3 +66,15 @@ class Publication(Wire):
     plan: Name
     evidence: Evidence
     signoff: PublicSignoff
+
+
+class Validate(Wire):
+    pr: Number
+    head: Head
+    plan: Name
+    evidence: Evidence
+    signoff: PublicSignoff
+
+
+class GateAttempt(Validate):
+    attempt: Name

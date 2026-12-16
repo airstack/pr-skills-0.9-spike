@@ -14,10 +14,22 @@ from .types import Delivery, Signal
 
 
 class Store:
-    def __init__(self, directory: Path, decode, history=False):
+    def __init__(self, directory: Path, decode, history=False, *, readonly=False):
         self.directory = directory
         self.decode = decode
         self.production = (directory / "managed").exists()
+        self.readonly = readonly
+        if readonly:
+            from .enrollment import inspect
+
+            if self.production:
+                self.repository, self.node = inspect(directory)
+            self.history = History(None)
+            self.db = sqlite3.connect(
+                (directory / "state.sqlite").resolve().as_uri() + "?mode=ro", uri=True
+            )
+            self.db.execute("PRAGMA query_only=ON")
+            return
         if self.production:
             from .enrollment import inspect
 

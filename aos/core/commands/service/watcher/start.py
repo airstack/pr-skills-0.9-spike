@@ -7,7 +7,7 @@ from aos.core.watcher.client import ensure
 @click.command()
 @click.pass_obj
 def start(workspace):
-    """Ensure one watcher is ready. It exits after 60 idle seconds.
+    """Ensure one watcher is ready. Offline demos exit after 60 idle seconds.
 
     \b
     Example

@@ -414,7 +414,7 @@ class Publication(unittest.TestCase):
         subprocess.run(["git", "init", "-q", "--bare", directory.parent], check=True)
         self.forge = MergeForge()
         enrollment.initialize(directory, self.forge.repo, "node", registry(), decode)
-        operator = stack.enter_context(connect(directory))
+        self.operator = operator = stack.enter_context(connect(directory))
 
         def bind(parent, role, name):
             self.ok(
@@ -511,6 +511,9 @@ class Publication(unittest.TestCase):
         self.ok(owner, "tag.prepare", **signoff)
         self.ok(owner, "tag.confirm", **signoff, comment=7759777123)
         self.ok(owner, "landing.enqueue", **scope, evidence=self.evidence, issue=42)
+
+    def claim(self):
+        scope = {"pr": 7, "head": HEAD, "plan": self.plan}
         self.ok(
             self.root,
             "landing.claim",
@@ -543,6 +546,7 @@ class Publication(unittest.TestCase):
     def test_only_pinned_commit_with_complete_clean_evidence(self):
         from aos.core.api import Refused
 
+        self.claim()
         self.assertEqual(self.run_merge(False).code, "read")
         self.assertEqual(self.forge.put_count, 0)
         commit = self.forge.row["commits"]["nodes"][0]["commit"]
@@ -559,6 +563,7 @@ class Publication(unittest.TestCase):
     def test_partial_results_ci_and_modified_signoff_do_not_publish(self):
         from aos.core.api import Refused
 
+        self.claim()
         row = self.forge.row
         row["comments"]["totalCount"] = 2
         with self.assertRaisesRegex(Refused, "incomplete_github_page"):
@@ -574,6 +579,7 @@ class Publication(unittest.TestCase):
         self.assertEqual(self.forge.put_count, 0)
 
     def test_timeout_and_verified_shutdown_reconcile_without_repost(self):
+        self.claim()
         self.forge.failure = True
         with self.assertRaisesRegex(OSError, "requires reconciliation"):
             self.run_merge(True)
@@ -603,3 +609,119 @@ class Publication(unittest.TestCase):
             self.root.call("landing.status", {"pr": 7}).data["phase"], "landed"
         )
         self.assertEqual(self.forge.put_count, 1)
+
+    def test_gate_requires_exact_approval_and_rechecks_on_merge(self):
+        from unittest.mock import patch
+
+        from aos.core.api import Refused
+        from aos.plugins.landing import validation
+
+        cfg = {"AOS_GATE_RUNNER": "scripts/run-tests"}
+        manifest = '{"aos":1,"commands":{"unit":"just test"},"required":["unit"]}'
+        args = (self.operator, self.forge, Path("."), 7, HEAD, [42], self.plan)
+        with (
+            patch("aos.plugins.landing.preflight.policy", return_value=cfg),
+            patch("aos.plugins.landing.gates._file", return_value=manifest) as config,
+            patch("aos.plugins.landing.gates.execute") as execute,
+        ):
+            preview = validation.validate(*args, None)
+            self.assertEqual(
+                preview.data["preview"]["steps"],
+                [["scripts/run-tests", "7", HEAD, "just test"]],
+            )
+            with self.assertRaisesRegex(Refused, "gate_approval_changed"):
+                validation.validate(*args, "invalid")
+            execute.assert_not_called()
+            self.assertEqual(
+                validation.validate(*args, preview.data["gate_key"]).code, "committed"
+            )
+            execute.assert_called_once()
+            self.claim()
+            self.assertEqual(self.run_merge(False).code, "read")
+            config.return_value = manifest.replace("just test", "just expensive")
+            self.assertEqual(
+                self.run_merge(True).code, "landing.local_gate_evidence_required"
+            )
+            self.assertEqual(self.forge.put_count, 0)
+
+    def test_resolved_history_needs_proof_and_operator_approval(self):
+        from aos.core.api import Refused
+        from aos.plugins.landing import validation
+
+        comments = self.forge.row["comments"]
+
+        def add(user, action, extra=""):
+            index = len(comments["nodes"])
+            stamp = f"2026-12-12T11:00:0{index}Z"
+            role = "pr-owner" if user == "o" else "pr-reviewer"
+            comments["nodes"].append(
+                {
+                    "url": f"https://github.com/example/project/pull/7#issuecomment-{index}",
+                    "createdAt": stamp,
+                    "updatedAt": stamp,
+                    "author": {"login": "person"},
+                    "body": f"<!-- @aos action={action} skill={role} agent={user} v=2{extra} -->",
+                }
+            )
+            comments["totalCount"] += 1
+
+        add("r1", "hold")
+        add("r1", "hold-clear")
+        add("r2", "finding")
+        args = (self.operator, self.forge, Path("."), 7, HEAD, [42], self.plan)
+        with self.assertRaisesRegex(Refused, "verify_public_hold_or_finding"):
+            validation.validate(*args, None)
+        add("o", "finding-ack", " ids=3")
+        preview = validation.validate(*args, None)
+        self.assertEqual(len(preview.data["preview"]["resolutions"]), 4)
+        self.assertEqual(
+            validation.validate(*args, preview.data["gate_key"]).code, "committed"
+        )
+        self.claim()
+        self.assertEqual(self.run_merge(False).code, "read")
+        comments["nodes"][2]["author"]["login"] = "someone-else"
+        with self.assertRaisesRegex(Refused, "unverified_release"):
+            self.run_merge(True)
+        self.assertEqual(self.forge.put_count, 0)
+
+
+class LocalGate(unittest.TestCase):
+    def test_base_owned_runner_requires_clean_bytes_and_green_trailer(self):
+        from types import SimpleNamespace
+        from unittest.mock import patch
+
+        from aos.core.api import Refused
+        from aos.plugins.landing.gates import execute
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / ".git").mkdir()
+            file = root / "gates"
+            file.write_bytes(b"script")
+            job = {"base": BASE, "steps": [["gates", "7", HEAD, "just test"]]}
+
+            def git(root, cmd, *args):
+                return {
+                    "rev-parse": BASE.encode(),
+                    "status": b"",
+                    "ls-tree": b"100755 blob sha",
+                    "show": b"script",
+                }[cmd]
+
+            def completed(args, *, stdout, **kwargs):
+                self.assertEqual(args, [str(file), "7", HEAD, "just test"])
+                stdout.write(b"RESULT: FAILED\n")
+                return SimpleNamespace(returncode=0)
+
+            with (
+                patch("aos.plugins.landing.gates._git", side_effect=git),
+                patch(
+                    "aos.plugins.landing.gates.subprocess.run", side_effect=completed
+                ) as run,
+            ):
+                with self.assertRaisesRegex(Refused, "gate_not_green"):
+                    execute(root, job)
+                file.write_bytes(b"changed")
+                with self.assertRaisesRegex(Refused, "gate_checkout_changed"):
+                    execute(root, job)
+                run.assert_called_once()
