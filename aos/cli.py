@@ -22,7 +22,14 @@ class Root(CatalogGroup):
 
     def _selected(self, ctx, *, recovery=False):
         repo = ctx.params.get("repo_root")
-        if repo and (location(repo).parent / "aos-extensions").exists():
+        if not repo:
+            return self
+        try:
+            common = location(repo).parent
+        except Refused:
+            # Help is available before git init. Actual calls check enrollment in cli().
+            return self
+        if (common / "aos-extensions").exists():
             from .core.extensions import load
             from .core.invocation.mount import bundled, mount
 
