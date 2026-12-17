@@ -75,7 +75,7 @@ def switch(workspace):
     alert, 2 on an unreadable snapshot. This never acknowledges work.
 
     Example
-      aos --repo-root . --operator switch
+      aos --repo-root . --operator watch overdue
     """
     try:
         if not (workspace.root / "state.sqlite").is_file():

@@ -6,6 +6,8 @@ checkout](managed.md). Each role uses its own seat and execution. The
 its PR and linked issues, and observed the current open head. Only a
 `land` assignment can enter the queue.
 
+For changes after a read, see [same-head corrections and policy edits](review-cutover.md).
+
 ## One review round
 
 1. The root runs `pr review classify` with the owner, exact head, class,
@@ -22,7 +24,7 @@ its PR and linked issues, and observed the current open head. Only a
    package digests. A retired contributor remains ineligible to review.
 3. Each reader runs `pr review attest` with its own copy of the package.
    A blocking verdict requires at least one finding. A clean regular
-   round wakes the cold readers. A blocked head needs a new head.
+   round wakes the cold readers. A reader who edited code needs a new head. For a body-only fix the same reader can re-read and explicitly resolve the earlier findings.
 4. The owner runs `pr review verify` against fresh evidence. For signoff use
    `pr publish signoff` on the same plan. Only `--publish` posts the comment.
    A changed head, destination repository or branch, landing eligibility,
@@ -52,7 +54,8 @@ inputs and the publication checks still apply.
 
 Run `aos pr landing select --limit 4` to persist an offer and notify the
 selected root. Other roots see `other`. An offer names one root execution
-and expires in sixty seconds. The worker reminds the queued roots once
+and expires in five minutes. This window only covers offer delivery.
+The granted merger lease still lasts sixty seconds. The worker reminds the queued roots once
 on expiry. Any root can then select again, moving the silent root behind
 others. A live grant never rotates this way. Pass the offer's `--ticket`
 to claim. A direct claim with no outstanding offer must still take the
@@ -212,9 +215,9 @@ No watcher runs local commands.
 
 The trusted base's `pr-skills.env` can set `AOS_VERIFY_CMD` to a
 repository-relative executable taking the PR number and head SHA.
-For a command such as `just verify-pr`, commit an executable wrapper
-that passes these two arguments to the recipe. The adapter does not
-evaluate shell command strings.
+It also accepts `just verify-pr` or another single named Just recipe.
+It pins the tracked root `justfile` and passes the number and SHA as
+separate arguments. The adapter never evaluates shell command strings.
 When the configuration sets `AOS_GATE_RUNNER`, commit an allowlist at
 `.aos-pr-skills/config/gates.json` in that same base.
 
@@ -224,10 +227,11 @@ When the configuration sets `AOS_GATE_RUNNER`, commit an allowlist at
 
 The runner receives PR number, SHA and each approved command as a
 separate argument. The owner can require extra IDs with
-`tag signoff --gate docs`. Raw PR text never supplies commands.
+`aos pr publish signoff --gate docs`. Raw PR text never supplies commands.
 The working tree must be clean, the primary checkout must be at
 the trusted base and each executable must match its committed bytes.
 Only exit zero with a final `RESULT: OK` or `RESULT: PASS` counts.
+An explanation may follow an em dash, as in `RESULT: OK — verified`.
 A configured runner with no approved gates stops the landing.
 
 A hold requires a strictly later clear by the same seat and login.

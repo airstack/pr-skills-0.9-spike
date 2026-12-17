@@ -9,6 +9,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from aos.core.preflight import migration_source
+
 from .snapshot import fingerprint, load, report, require
 
 
@@ -51,6 +53,7 @@ class Fence:
     authority: Path
     digest: str
     pin: str
+    common: Path | None = None
 
     def marker(self, phase):
         # The old loader checks schema and pending before resolving a caller.
@@ -66,6 +69,8 @@ class Fence:
         ).encode()
 
     def check(self):
+        if self.common is not None:
+            require(migration_source(self.common) == self.source, "ambiguous_store")
         require(
             self.backup.is_dir()
             and not self.backup.is_symlink()

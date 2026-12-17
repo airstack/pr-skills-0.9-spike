@@ -11,6 +11,6 @@ def explain(workspace, **params):
     """Show choices, exclusions, overrides and compaction thresholds without recording a pick.
 
     Example
-      aos models explain director
+      aos fleet models explain director
     """
     submit(workspace, "explain", **params)

@@ -203,6 +203,8 @@ def inspect(forge, pr, head, plan, view, *, details=None):
         branch, row = pagination.read(
             forge, pr, head, repository_id=view.evidence.repository_id
         )
+        if row["isDraft"] is True:
+            raise Refused("landing.draft")
         if (
             row["state"] != "OPEN"
             or row["isDraft"] is not False

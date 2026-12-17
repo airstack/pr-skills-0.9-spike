@@ -15,6 +15,11 @@ from .identity import OPERATOR
 from .store import Store
 
 
+def machine_output(route):
+    """These routes feed other programs even without explicit JSON flags."""
+    return route.startswith("api.") or route in {"machine.hooks", "hook.observe"}
+
+
 def emit(value):
     from .invocation import active
 
@@ -22,7 +27,7 @@ def emit(value):
     params = ctx.find_root().params if ctx else {}
     route = getattr(ctx.command, "aos_path", "") if ctx else ""
     payload = msgspec.json.encode(value)
-    if params.get("raw_json", True) or active.get() or route.startswith("api."):
+    if params.get("raw_json", True) or active.get() or machine_output(route):
         click.echo(payload.decode())
     else:
         from .output import render

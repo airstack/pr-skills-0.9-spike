@@ -5,7 +5,7 @@ from aos.core.api import Operation
 from . import contracts as c
 from . import rules
 
-readers = ("owner", "reviewer", "operator", *rules.ROOTS)
+readers = ("owner", "coordinator", "reviewer", "operator", *rules.ROOTS)
 
 operations = (
     Operation(
@@ -14,7 +14,7 @@ operations = (
         rules.classification,
         readers,
         "review.classification.inspected",
-        c.Classified,
+        c.Inspection,
         kind="read",
     ),
     Operation(

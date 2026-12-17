@@ -8,6 +8,9 @@ from pathlib import Path
 import msgspec
 
 from aos.core.api import Name, Refused
+from aos.core.local_config import primary
+
+from .dependencies import DEPENDENCIES, dependencies
 
 
 def git(root, *args):
@@ -61,15 +64,6 @@ def tracked(root):
     return git(root, "ls-files", "-z", "--", ".aos-work")
 
 
-DEPENDENCIES = ("node_modules", ".venv", "vendor", "venv")
-
-
-def dependencies(repo):
-    for rel in DEPENDENCIES:
-        if (repo / rel).is_symlink():
-            raise Refused("workspace.linked_dependency")
-
-
 def fingerprint(repo):
     info = repo.stat()
     return f"{info.st_dev}-{info.st_ino}"
@@ -112,10 +106,7 @@ class Local:
         if not self.ws.managed:
             raise Refused("workspace.repository_required")
         common = self.ws.root.parent
-        first = git(common, "worktree", "list", "--porcelain", "-z").split(b"\0", 1)[0]
-        if not first.startswith(b"worktree "):
-            raise Refused("workspace.primary_missing")
-        path = Path(os.fsdecode(first[9:]))
+        path = primary(common)
         self.check(path)
         return path
 
@@ -177,12 +168,11 @@ class Local:
         )
         # Refuse dependency aliases before checking out the candidate.
         links = git(primary, "ls-tree", "-rz", head)
-        if any(
-            entry.startswith(b"120000 ")
-            and os.path.basename(os.fsdecode(entry.split(b"\t", 1)[1])) in DEPENDENCIES
-            for entry in links.split(b"\0")
-        ):
-            raise Refused("workspace.linked_dependency")
+        for entry in links.split(b"\0"):
+            if entry.startswith(b"120000 "):
+                path = Path(os.fsdecode(entry.split(b"\t", 1)[1]))
+                if path.name in DEPENDENCIES or "node_modules" in path.parts:
+                    raise Refused("workspace.linked_dependency")
         self.access("create")
         git(
             primary,

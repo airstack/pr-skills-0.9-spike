@@ -6,16 +6,61 @@ from pathlib import Path
 FIELD = re.compile(r'^(AOS_[A-Z_]+)="([^"\n]*)"$', re.MULTILINE)
 
 
+def bare(common):
+    """Bare repositories retain the shared-parent config convention."""
+    import configparser
+
+    cfg = configparser.ConfigParser(
+        interpolation=None,
+        strict=False,
+        allow_no_value=True,
+        inline_comment_prefixes=("#", ";"),
+    )
+    try:
+        cfg.read(common / "config", encoding="utf-8")
+        for section in cfg.sections():
+            if section.lower() == "core" and cfg.has_option(section, "bare"):
+                value = cfg.get(section, "bare")
+                return value is None or value.strip('"').lower() in {
+                    "1",
+                    "true",
+                    "yes",
+                    "on",
+                }
+    except (configparser.Error, ValueError):
+        return False
+    return False
+
+
 def primary(common):
+    """A separate non-bare Git directory has no implicit primary checkout."""
     marker = common / "pr-skills-primary"
-    if marker.is_symlink():
-        raise ValueError("invalid primary marker")
-    if marker.is_file():
-        path = Path(marker.read_text().strip())
-        if not path.is_absolute() or not path.is_dir():
-            raise ValueError("invalid primary marker")
-        return path.resolve()
-    return common.parent
+    if not marker.exists() and not marker.is_symlink():
+        if common.name == ".git" or not (common / "HEAD").exists() or bare(common):
+            return common.parent
+        raise ValueError(
+            "missing pr-skills-primary marker, record the primary checkout per docs/workspace.md"
+        )
+    try:
+        if marker.is_symlink() or not marker.is_file():
+            raise ValueError
+        raw = marker.read_bytes().decode("utf-8").removesuffix("\n")
+        if not Path(raw).is_absolute() or "\n" in raw or "\r" in raw:
+            raise ValueError
+        home = Path(raw).resolve(strict=True)
+        dot = home / ".git"
+        if dot.is_symlink() or not dot.is_file():
+            raise ValueError
+        match = re.fullmatch(
+            r"gitdir: (.+)", dot.read_text(encoding="utf-8").rstrip("\r\n")
+        )
+        if not match or (home / match[1]).resolve(strict=True) != common:
+            raise ValueError
+        return home
+    except (ValueError, OSError, RuntimeError) as exc:
+        raise ValueError(
+            "invalid pr-skills-primary marker, verify the primary checkout per docs/workspace.md"
+        ) from exc
 
 
 def settings(home, checkout):

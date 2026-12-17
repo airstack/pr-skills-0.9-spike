@@ -7,7 +7,7 @@ from contextlib import contextmanager
 
 from aos.core.api import Refused
 from aos.core.local_config import primary
-from aos.core.preflight import previous_stores
+from aos.core.preflight import migration_source
 
 from .fence import Fence
 from .promotion import promote, validate
@@ -53,11 +53,7 @@ def target(workspace, checkout, backup, expect, receivers_stopped, confirm_cutov
     common = workspace.root.parent
     home = primary(common)
     require(home == checkout.resolve(), "primary_required")
-    source = home / ".aos-pr-skills/state"
-    require(
-        source.resolve() == source and previous_stores(common) == {source},
-        "ambiguous_store",
-    )
+    source = migration_source(common)
     backup = backup.absolute()
     require(
         backup.resolve() == backup
@@ -68,7 +64,12 @@ def target(workspace, checkout, backup, expect, receivers_stopped, confirm_cutov
     registry = workspace.registry(None)
     require(registry.writer.startswith("aos.1-"), "installed_runtime_required")
     fence = Fence(
-        source, backup, workspace.root, expect, registry.writer.removeprefix("aos.1-")
+        source,
+        backup,
+        workspace.root,
+        expect,
+        registry.writer.removeprefix("aos.1-"),
+        common=common,
     )
     fence.check()
     return fence

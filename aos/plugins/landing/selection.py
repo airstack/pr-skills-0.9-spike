@@ -5,11 +5,13 @@ from aos.plugins import controls
 from aos.plugins.scheduler.evidence import fresh
 
 from .eligibility import INCIDENT, check_queue, eligible
-from .inputs import Enqueue
+from .inputs import Enqueue, Inspect
 
 QUEUE = "landing/queue"
 OFFER = "landing/offer"
-OFFER_MS = 60_000
+# A relayed wake may already spend two minutes at each supervisor.
+# This ticket reserves a turn only. It never extends a claimed merge lease.
+OFFER_MS = 300_000
 
 
 def add(ctx, pr, after):
@@ -71,7 +73,7 @@ def incident(ctx, request):
     return row
 
 
-def candidates(ctx, limit):
+def candidates(ctx, limit, skipped=None):
 
     root = None
     batch = []
@@ -87,8 +89,12 @@ def candidates(ctx, limit):
             owner = row["owner"]
             p = Enqueue(pr, row["head"], row["issue"], row["plan"])
             if eligible(ctx, p, owner, row["issue"], preview=True) != row["root"]:
-                continue
-        except Refused:
+                raise Refused("landing.wrong_root")
+        except Refused as exc:
+            if skipped is not None and (
+                ctx.actor.seat == row["root"] or ctx.actor.role == "operator"
+            ):
+                skipped.append({"pr": pr, "reason": str(exc)})
             continue
         if root and root != row["root"]:
             break
@@ -143,7 +149,28 @@ def ready(ctx, request, *, offer_new=False):
                 out["remaining_ms"] = remaining
             out["batch"] = lease.get("batch", [])
         return out
-    root, batch = candidates(ctx, request.limit)
+    skipped = []
+    root, batch = candidates(ctx, request.limit, skipped)
+    if skipped:
+        out["ineligible"] = skipped
+    if isinstance(request, Inspect) and request.policy:
+        if ctx.production and not ctx.provider:
+            raise Refused("provider_required")
+        affected = []
+        for pr in ctx.get(QUEUE) or ():
+            row = ctx.get(f"landing/pr/{pr}")
+            if ctx.actor.seat != row["root"] and ctx.actor.role != "operator":
+                continue
+            body = (ctx.get(f"classification/{pr}") or {}).get("body", {})
+            if body.get("target") != request.target:
+                affected.append({"pr": pr, "reason": "landing.target_not_allowed"})
+            elif body.get("policy") != request.policy:
+                affected.append({"pr": pr, "reason": "review.policy_changed"})
+        if affected:
+            out["ineligible"] = skipped + affected
+            # A diagnostic never promotes another PR ahead of the queue head.
+            if any(item["pr"] == bad["pr"] for item in batch for bad in affected):
+                return {**out, "phase": "stale"}
     offer = ctx.get(OFFER)
     if offer and not current(ctx, offer, root, batch):
         if not offer_new:
@@ -153,7 +180,10 @@ def ready(ctx, request, *, offer_new=False):
             queue = ctx.get(QUEUE) or []
             queue.sort(key=lambda pr: ctx.get(f"landing/pr/{pr}")["root"] == root)
             ctx.put(QUEUE, queue)
-            root, batch = candidates(ctx, request.limit)
+            skipped.clear()
+            root, batch = candidates(ctx, request.limit, skipped)
+            if skipped:
+                out["ineligible"] = skipped
         ctx.delete(OFFER)
         offer = None
     if not root:

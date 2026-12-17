@@ -7,10 +7,10 @@ from aos.plugins import controls
 from .evidence import fresh, observation, outstanding
 
 
-def active(ctx, seat):
+def active(ctx, seat, *, allow_lost=False):
     identity.check_frozen(ctx, seat)
     row = ctx.get("seat/" + seat)
-    if not row or not row["active"]:
+    if not row or (not row["active"] and not (allow_lost and row.get("lost"))):
         raise Refused("scheduler.inactive_seat")
     return row
 
@@ -37,8 +37,8 @@ def check_controls(ctx, issues, prs, lane=None, action="write", owner=None):
         controls.guard(ctx, **{kind: number}, lane=lane, action=action)
 
 
-def parents(ctx, owner):
-    seat = active(ctx, owner)
+def parents(ctx, owner, *, allow_lost=False):
+    seat = active(ctx, owner, allow_lost=allow_lost)
     if seat["role"] != "owner":
         raise Refused("scheduler.owner_required")
     supervisor = seat["parent"]

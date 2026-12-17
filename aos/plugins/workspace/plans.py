@@ -8,7 +8,8 @@ from pathlib import Path
 
 from aos.core.api import Refused
 
-from .local import DEPENDENCIES, Local, folder, git
+from .dependencies import DEPENDENCIES, linked_dependencies
+from .local import Local, folder, git
 
 
 def measure(path):
@@ -79,7 +80,7 @@ class Plans(Local):
             count += 1
             if count <= limit:
                 files.append({"path": display(row[3:]), "status": display(row[:2])})
-        linked = [dep for dep in DEPENDENCIES if (root / dep).is_symlink()]
+        linked = sorted(linked_dependencies(root))
         return {
             "branch": display(branch) or None,
             "expected": base_branch,
@@ -87,7 +88,16 @@ class Plans(Local):
             "files": files,
             "count": count,
             "omitted": count - len(files),
-            "linked_dependencies": linked,
+            "linked_dependencies": linked[:limit],
+            "linked_count": len(linked),
+            "linked_omitted": max(0, len(linked) - limit),
+            **(
+                {
+                    "next": "Inspect the links and reinstall dependencies separately in each affected checkout using the project lockfile."
+                }
+                if linked
+                else {}
+            ),
         }
 
     def prepare(self, name):

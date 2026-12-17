@@ -90,6 +90,7 @@ class Reserve(Intent):
 
 class Expand(Intent):
     issues: Annotated[Numbers, msgspec.Meta(min_length=1)]
+    prs: Numbers = ()
 
 
 class Bind(Intent):

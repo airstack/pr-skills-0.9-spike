@@ -120,8 +120,15 @@ transition on a private copy before scheduling the real upgrade.
 ### Scope
 
 This path accepts one director, coordinators and qualifying queued owners,
-each with one current T3 execution. Earlier executions must have ended. The primary checkout must have the
-only state directory at `.aos-pr-skills/state`. Every old writer must
+each with one current T3 execution. Earlier executions must have ended.
+Every v0.8.5 writer must agree on one primary-checkout store. Supported
+locations are the default `.aos-pr-skills/state` and `.aos`. A shared
+`AOS_DIR=".aos"` in `.aos-pr-skills/config/pr-skills.env` can be paired
+with the same absolute path in the primary `pr-skills.local.env`.
+Use that directory for the backup. A default directory without fleet or
+mailbox files is harmless. A second store, a symlink, a conflicting
+worktree setting or an unsupported path stops the cutover. Leave all
+settings unchanged until promotion or rollback finishes. Every old writer must
 consult the released fleet loader or remain disabled. In addition to the
 paired stores and lock, only the released ignore marker, an empty board
 lock and empty pending hints for known executions are supported.

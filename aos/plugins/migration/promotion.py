@@ -9,7 +9,7 @@ import msgspec
 from aos.bundle import registry
 from aos.core import enrollment
 from aos.core.api import Name, Wire
-from aos.core.preflight import previous_stores
+from aos.core.preflight import migration_source
 from aos.core.registry import digest
 from aos.plugins import decode, inbox, seats
 from aos.plugins.runtime.inspection import check_package
@@ -181,7 +181,7 @@ def promote(
         not enrollment.host_path().resolve().is_relative_to(destination.parent),
         "invalid_host_path",
     )
-    require(previous_stores(destination.parent) == {fence.source}, "ambiguous_store")
+    require(migration_source(destination.parent) == fence.source, "ambiguous_store")
     snapshot = load(fence.backup)
     require(snapshot.fleet["repository"] == repository, "repository_mismatch")
     validate(fence, snapshot)
@@ -219,7 +219,7 @@ def promote(
             current, _ = fence.verify(phase)
             validate(fence, snapshot)
             require(
-                previous_stores(destination.parent) == {fence.source}, "ambiguous_store"
+                migration_source(destination.parent) == fence.source, "ambiguous_store"
             )
             # The sealed marker binds the exact receiver plan. A retry after an
             # interrupted rename may republish only this plan.

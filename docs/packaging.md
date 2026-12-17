@@ -170,11 +170,14 @@ selected file against its unique Git blob entry and rejects mismatches.
 Arguments after `--` belong to the tool. Its exit status passes through.
 
 ```sh
-.aos-pr-skills/aos --operator session doc-reads -- --help
-.aos-pr-skills/aos --operator report -- --help
-.aos-pr-skills/aos --operator skills update -- check
+.aos-pr-skills/aos --operator events session doc-reads -- --help
+.aos-pr-skills/aos --operator pr report -- --help
+.aos-pr-skills/aos --operator setup skills update -- check
 ```
 
 The standalone runtime package lacks the matched skill distribution.
+The [Markdown candidate](cutover.md) includes role pages only. The legacy
+script adapters above return `distribution.tool_unavailable` without a
+matching script bundle. Use `setup update` for paired 0.9 packages.
 [Adapter tests](../tests/integration/test_distribution.py) provide a temporary
 bundle. The upstream port must run the real tools against the installed lock.

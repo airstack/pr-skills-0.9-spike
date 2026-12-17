@@ -77,9 +77,22 @@ class Candidate(Wire):
     issue: Number
 
 
+class Ineligible(Wire):
+    pr: Number
+    reason: str
+
+
 class Selection(Wire):
     phase: Literal[
-        "idle", "busy", "expired", "uncertain", "ready", "offered", "other", "reselect"
+        "idle",
+        "busy",
+        "expired",
+        "uncertain",
+        "ready",
+        "offered",
+        "other",
+        "reselect",
+        "stale",
     ]
     generation: int
     batch: tuple[Candidate, ...]
@@ -87,6 +100,7 @@ class Selection(Wire):
     remaining_ms: int
     incident: Number | None
     revision: int
+    ineligible: tuple[Ineligible, ...] = ()
 
 
 class Incident(Wire):

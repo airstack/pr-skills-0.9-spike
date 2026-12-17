@@ -2,6 +2,7 @@ import click
 
 from .bind import bind
 from .continue_ import continue_
+from .inventory import inventory
 from .retire import retire
 from .status import status
 
@@ -17,6 +18,7 @@ def seat():
 
 for subcommand in (
     bind,
+    inventory,
     status,
     continue_,
     retire,

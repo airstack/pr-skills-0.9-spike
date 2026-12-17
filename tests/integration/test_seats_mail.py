@@ -77,6 +77,54 @@ class Seats(unittest.TestCase):
         info = self.ok(sdk, "handoff.inventory", {"seat": "ops"})
         self.ok(sdk, "handoff.attest", {**self.base, "snapshot": info["snapshot"]})
 
+    def test_lost_assignment_can_retire_without_creating_a_new_execution(self):
+        self.bind(self.lane, "owner", "owner")
+        request = {"owner": "owner", "request": "work"}
+        self.ok(
+            self.lane,
+            "scheduler.reserve",
+            {**request, "issues": [42], "terminal": "build"},
+        )
+        self.ok(self.lane, "scheduler.dispatch", request)
+        self.begin()
+        self.ok(self.lead, "handoff.disable", self.disable(lost={"owner": "e-owner"}))
+        new = self.successor("new")
+        self.attest(new)
+        self.ok(self.lead, "handoff.complete", {**self.base, "successor": "new"})
+        before = new.state.read("execution/e-owner")
+        child = {"seat": "owner", "execution": "e-owner", "release_request": "work"}
+        self.assertEqual(
+            new.call("seat.retire", {**child, "execution": "wrong"}).code,
+            "stale_execution",
+        )
+        self.assertEqual(self.other.call("seat.retire", child).code, "not_parent")
+        self.assertEqual(
+            new.call("scheduler.expand", {**request, "issues": [99]}).code,
+            "scheduler.inactive_seat",
+        )
+        self.assertEqual(
+            self.ok(new, "seat.inventory", {})["seats"][1]["state"], "lost"
+        )
+        self.ok(new, "seat.retire", child)
+        self.assertEqual(before, new.state.read("execution/e-owner"))
+        self.assertIsNone(new.state.read("reservation/issue/42")[1])
+        self.assertEqual(
+            self.ok(new, "seat.inventory", {"retired": True})["seats"][1]["state"],
+            "retired",
+        )
+        self.assertEqual(
+            new.call(
+                "seat.continue",
+                {
+                    "seat": "owner",
+                    "previous": "e-owner",
+                    "execution": "fresh",
+                    "route": "next",
+                },
+            ).code,
+            "seat.not_lost",
+        )
+
     def test_lost_child_mail_escalates_after_handoff(self):
         from time import time_ns
         from unittest.mock import patch

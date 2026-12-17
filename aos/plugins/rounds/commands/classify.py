@@ -13,6 +13,14 @@ from ..evidence import LEVELS
 @click.option("--reads", type=click.IntRange(0, 64), required=True)
 @click.option("--cold", type=click.IntRange(0, 64), required=True)
 @click.option("--previous", help="Previous classification ID when replacing a ruling.")
+@click.option(
+    "--carry-plan",
+    help="Preserve this verified signoff for an equivalent prose change only. Requires --previous and --reviewed-policy.",
+)
+@click.option(
+    "--reviewed-policy",
+    help="Observed policy digest from review classification after reviewing the text change.",
+)
 @click.pass_obj
 def classify(workspace, **options):
     """Read the current GitHub inputs and record the root's minimum review depth.

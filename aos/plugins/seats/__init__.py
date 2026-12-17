@@ -10,6 +10,7 @@ from aos.core.registry import digest
 from aos.core.types import Number
 
 from .. import inbox
+from .inventory import Filter, Inventory, inventory
 
 Role = Literal[
     "director",
@@ -98,6 +99,7 @@ class Retire(Wire):
     seat: Name
     execution: Name
     evidence: Name | None = None
+    release_request: Name | None = None
 
 
 class Continue(Wire):
@@ -277,13 +279,18 @@ def retire(ctx, p):
     if ctx.actor.role != "operator" and ctx.actor.seat != seat["parent"]:
         raise Refused("not_parent")
     check_frozen(ctx, p.seat)
-    if not seat["active"]:
+    if not seat["active"] and not seat.get("lost"):
         raise Refused("seat_already_retired")
     if ctx.production and not p.evidence:
         raise Refused("seat.shutdown_required")
     if ctx.get("children/" + p.seat):
         raise Refused("seat.active_children")
     assignment = ctx.get("assignment/" + p.seat)
+    if p.release_request is not None:
+        from ..scheduler.assignments import release
+        from ..scheduler.contracts import Intent
+
+        assignment = release(ctx, Intent(p.seat, p.release_request))
     if assignment and assignment["phase"] != "released":
         raise Refused("seat.assignment_open")
     effects = ctx.get("effects/seat/" + p.seat)
@@ -318,9 +325,17 @@ def retire(ctx, p):
         ctx.delete("fleet/director")
     if seat["role"] == "coordinator" and seat["lane"]:
         ctx.delete("lane/" + seat["lane"])
-    fence(ctx, seat, p.evidence, terminal=True)
+    if seat.get("lost"):
+        # Handoff already fenced the route and recorded when execution stopped.
+        # Retiring its logical seat must not rewrite that evidence.
+        prior = ctx.get("execution/" + p.execution) or {}
+        if prior.get("active") is not False or prior.get("seat") != p.seat:
+            raise Refused("seat.fence_required")
+        ctx.retire_scopes.add("seat/" + p.seat)
+    else:
+        fence(ctx, seat, p.evidence, terminal=True)
     membership(ctx, seat, False)
-    ctx.put(key, {**seat, "active": False})
+    ctx.put(key, {**seat, "active": False, "lost": False})
     inbox.refresh(ctx, p.seat)
     return {"seat": p.seat, "active": False}
 
@@ -352,6 +367,15 @@ def resume(ctx, p):
 
 
 operations = (
+    Operation(
+        "seat.inventory",
+        Filter,
+        inventory,
+        managers,
+        "seat.inventory.inspected",
+        Inventory,
+        kind="read",
+    ),
     Operation(
         "seat.status",
         Inspect,

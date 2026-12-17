@@ -20,7 +20,7 @@ operations = (
     ),
     Operation(
         "landing.ready",
-        inputs.Select,
+        inputs.Inspect,
         selection.ready,
         (*ROOTS, "operator", "merger"),
         "landing.queue.inspected",

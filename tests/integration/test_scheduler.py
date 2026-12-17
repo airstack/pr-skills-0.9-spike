@@ -21,6 +21,7 @@ class Forge:
     review = None
     mergeable = "MERGEABLE"
     threads = 0
+    pr_comments = ()
 
     def api(self, path, query):
         fields = query["variables"]
@@ -39,7 +40,10 @@ class Forge:
             },
             "reviewDecision": self.review,
             "mergeable": self.mergeable,
-            "comments": {"totalCount": 0, "nodes": []},
+            "comments": {
+                "totalCount": len(self.pr_comments),
+                "nodes": list(self.pr_comments),
+            },
             "reviews": {"totalCount": 0, "nodes": []},
             "labels": {"totalCount": 0, "nodes": []},
             "reviewThreads": {
@@ -188,6 +192,115 @@ class Scheduler(unittest.TestCase):
         self.assertEqual((result["prs"], result["issues"]), ([8], [42]))
         self.assertEqual(self.owner.call("scheduler.bind", request).code, "unchanged")
 
+    def test_supervisor_folds_issue_then_owner_links_it(self):
+        self.assign()
+        self.ok(self.lane, "scheduler.expand", **self.intent, issues=[43])
+        self.ok(
+            self.operator,
+            "scheduler.observe",
+            pr=7,
+            generation=2,
+            state="open",
+            issues=[42, 43],
+            branch="feature",
+            head=HEAD,
+        )
+        outcome = self.owner.provider_call(
+            "issue.link",
+            {
+                "request": "work",
+                "issue": 43,
+                "pr": 7,
+                "branch": "feature",
+                "head": HEAD,
+            },
+        )
+        self.assertEqual(outcome.exit_code, 0, outcome)
+        self.assertEqual(outcome.data["issues"], [42, 43])
+        self.assertEqual(self.ok(self.owner, "issue.inspect", issue=43)["owner"], "o")
+
+    def test_supervisor_assigns_an_already_open_followup_without_an_overlap_window(
+        self,
+    ):
+        self.assign()
+        self.observe(7, 2, "closed")
+        self.ok(
+            self.operator,
+            "scheduler.observe",
+            pr=8,
+            generation=1,
+            state="open",
+            issues=[43],
+            branch="next",
+            head=HEAD,
+        )
+        request = {**self.intent, "issues": [43]}
+        self.assertEqual(
+            self.lane.call("scheduler.expand", request).code,
+            "scheduler.reconcile_linked_prs",
+        )
+        self.assertEqual(
+            self.lane.call(
+                "scheduler.expand", {**self.intent, "issues": [45], "prs": [8]}
+            ).code,
+            "scheduler.branch_or_links_changed",
+        )
+        self.assertEqual(self.ok(self.owner, "scheduler.status", owner="o")["prs"], [7])
+        self.ok(self.lane, "scheduler.expand", **request, prs=[8])
+        result = self.ok(
+            self.owner,
+            "scheduler.bind",
+            **self.intent,
+            pr=8,
+            branch="next",
+            issues=[43],
+        )
+        self.assertEqual((result["prs"], result["issues"]), ([8], [42, 43]))
+        self.assertIsNone(self.owner.state.read("reservation/pr/7")[1])
+        self.assertEqual(self.ok(self.owner, "issue.inspect", issue=43)["owner"], "o")
+
+    def test_coordinator_can_ask_directors_scoped_ruler_without_granting_more_work(
+        self,
+    ):
+        self.assign()
+        ruler = self.bind(self.director, "ruler", "r", pr=7)
+        question = {
+            "owner": "o",
+            "ruler": "r",
+            "kind": "advice",
+            "question": "grant-fit",
+            "revision": 1,
+            "ref": "board/123",
+            "pr": 7,
+            "head": HEAD,
+        }
+        decision = self.ok(self.lane, "decision.ask", **question)
+        self.assertEqual(decision["execution"], "exec-r")
+        self.ok(
+            ruler,
+            "decision.answer",
+            id=decision["id"],
+            kind="advice",
+            revision=1,
+            ref="inside-grant",
+        )
+        self.assertEqual(
+            self.ok(self.lane, "decision.status", id=decision["id"])["response"],
+            "inside-grant",
+        )
+        self.ok(self.lane, "decision.close", id=decision["id"], ref="verified")
+        self.assertEqual(
+            self.ok(self.owner, "scheduler.status", owner="o")["issues"], [42]
+        )
+        self.assertEqual(
+            ruler.call("scheduler.expand", {**self.intent, "issues": [99]}).code,
+            "role_denied",
+        )
+        self.assertEqual(
+            self.lane.call("decision.ask", {**question, "pr": 8}).code,
+            "scheduler.outside_scope",
+        )
+
     def test_standalone_root_overlap_and_referral(self):
         decision = self.ok(self.operator, "scheduler.admit", kind="item", issues=[42])
         self.assertEqual(decision, {"action": "refer", "root": "d"})
@@ -210,6 +323,26 @@ class Scheduler(unittest.TestCase):
                 "issue": 42,
             }
             self.ok(op, "seat.bind", **request)
+            with connect(Path(root), Caller("a", "e")) as single:
+                bound = single.call(
+                    "seat.bind",
+                    {
+                        "role": "owner",
+                        "seat": "item",
+                        "identity": "y",
+                        "execution": "e-item",
+                        "parent": "a",
+                    },
+                )
+                self.assertEqual(bound.exit_code, 0)
+                intent = {"owner": "item", "request": "one"}
+                self.ok(
+                    single, "scheduler.reserve", **intent, issues=[42], terminal="build"
+                )
+                self.assertEqual(
+                    single.call("scheduler.expand", {**intent, "issues": [99]}).code,
+                    "scheduler.outside_root",
+                )
             self.assertEqual(
                 op.call("seat.bind", {**request, "seat": "b", "execution": "f"}).code,
                 "scheduler.root_overlap",
@@ -368,6 +501,11 @@ class Scheduler(unittest.TestCase):
             ("ci", "SUCCESS", "pr.ci"),
             ("mergeable", "CONFLICTING", "pr.mergeability"),
             ("review", "APPROVED", "pr.review"),
+            (
+                "pr_comments",
+                [{"id": "review-release", "updatedAt": "2026-12-17T00:00:00Z"}],
+                "pr.review",
+            ),
         ):
             setattr(forge, field, value)
             self.assertEqual(synchronize(self.operator, forge).outcome, "pending")

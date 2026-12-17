@@ -10,7 +10,7 @@ def forward(skill, filename, description):
         context_settings={"ignore_unknown_options": True},
         help=description
         + "\n\nUses the installed tool and preserves its output and exit status. "
-        "Put -- before tool-specific options. Requires an unbound operator and matching skills.\n\nExample\n  Forward -- --help for the tool's options.",
+        "Put -- before tool-specific options. Requires an unbound operator and the optional legacy script bundle. The Markdown-only candidate omits it.\n\nExample\n  Forward -- --help for the tool's options.",
     )
     @click.argument("args", nargs=-1, type=click.UNPROCESSED)
     @click.pass_context

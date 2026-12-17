@@ -19,14 +19,18 @@ def status(ctx, p):
     return work
 
 
-def existing(ctx, p, *, owner=False):
+def existing(ctx, p, *, owner=False, releasing=False):
     work = status(ctx, p)
     if work["request"] != p.request:
         raise Refused("scheduler.stale_request")
     if ctx.actor.seat != (p.owner if owner else work["supervisor"]):
         raise Refused("scheduler.wrong_actor")
     if work["phase"] != "released":
-        if parents(ctx, p.owner) != (work["supervisor"], work["root"], work["lane"]):
+        if parents(ctx, p.owner, allow_lost=releasing) != (
+            work["supervisor"],
+            work["root"],
+            work["lane"],
+        ):
             raise Refused("scheduler.supervisor_changed")
         check_controls(ctx, work["issues"], work["prs"], work["lane"])
     return work
@@ -137,7 +141,20 @@ def expand(ctx, p):
     old = existing(ctx, p)
     if old["phase"] == "released" or old["terminal"] == "review":
         raise Refused("scheduler.cannot_expand")
-    issues, prs = scope(ctx, set(old["issues"]) | set(p.issues), live_prs(ctx, old))
+    requested = set(old["issues"]) | set(p.issues)
+    live = live_prs(ctx, old)
+    # A new issue may already have an open PR. Reserve the pair atomically,
+    # avoiding a circular "link first" / "reserve first" refusal.
+    for pr in set(p.prs) - live:
+        links = set(observation(ctx, pr)["issues"])
+        if not links.intersection(p.issues) or not links.issubset(requested):
+            raise Refused("scheduler.branch_or_links_changed")
+    issues, prs = scope(ctx, requested, live | set(p.prs))
+    if (
+        set(issues) - set(old["issues"])
+        and active(ctx, old["root"])["role"] == "work-on-issue"
+    ):
+        raise Refused("scheduler.outside_root")
     return save(ctx, {**old, "issues": issues, "prs": prs}, old)
 
 
@@ -165,7 +182,7 @@ def bind(ctx, p):
 
 
 def release(ctx, p):
-    old = existing(ctx, p)
+    old = existing(ctx, p, releasing=True)
     if old["phase"] == "released":
         return old
     check_release(ctx, p.owner)

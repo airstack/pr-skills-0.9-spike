@@ -8,6 +8,8 @@ can read GitHub and includes explicit publication commands. It is under
 development. Use disposable checkouts for testing. Captured commands are
 never executed.
 
+See the [consumer rehearsal and issue audit](docs/cutover.md) before planning a cutover.
+
 ## Find a subsystem
 
 | Task | Guides |

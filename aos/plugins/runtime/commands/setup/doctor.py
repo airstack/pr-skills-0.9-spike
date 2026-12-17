@@ -20,6 +20,8 @@ def doctor(ctx):
     from aos.distribution.packaging import HOME, cache, validate_cache
     from aos.distribution.release import release
 
+    from .repair_adapter import permissions
+
     repo = ctx.find_root().params.get("repo_root")
     if not repo:
         raise click.UsageError("select the installed checkout with --repo-root")
@@ -36,6 +38,13 @@ def doctor(ctx):
             smoke_test=False,
         )
         result["ready"] = not interrupted
+        try:
+            if permissions(repo):
+                result["telemetry_warning"] = (
+                    "Group or other write access prevents registration. Run aos --operator setup repair-adapter."
+                )
+        except (ValueError, OSError) as exc:
+            result["telemetry_warning"] = str(exc)
     except (
         ValueError,
         OSError,

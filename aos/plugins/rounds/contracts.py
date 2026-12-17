@@ -49,6 +49,7 @@ class Evidence(Wire):
     target: Branch | None = None
     repository_id: RepositoryID | None = None
     target_allowed: bool = False
+    policy_rules: Hash | None = None
 
 
 class Classify(Wire):
@@ -59,6 +60,8 @@ class Classify(Wire):
     reads: Count
     cold: Count
     previous: Name | None = None
+    carry_plan: Name | None = None
+    reviewed_policy: Hash | None = None
 
 
 class Classified(Wire):
@@ -73,6 +76,14 @@ class Classified(Wire):
 
 class Lookup(Wire):
     pr: Number
+    evidence: Evidence | None = None
+
+
+class Inspection(Classified):
+    policy: Hash | None
+    observed_policy: Hash | None
+    status: Literal["recorded", "current", "stale"]
+    reason: str | None = None
 
 
 class Plan(Wire):
@@ -98,6 +109,7 @@ class Verdict(Wire):
     package: Hash | None = None
     findings: Annotated[tuple[Name, ...], msgspec.Meta(max_length=16)] = ()
     edited: bool = False
+    resolved: Annotated[tuple[Name, ...], msgspec.Meta(max_length=16)] = ()
 
 
 class Check(Wire):
@@ -125,3 +137,4 @@ class Summary(Planned):
     reads: Count
     cold: Count
     restricted: bool
+    reason: str | None = None

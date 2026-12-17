@@ -17,8 +17,8 @@ def hooks(harness, launcher):
     """Print a JSON project settings fragment. Never change harness settings.
 
     Example
-      aos runtime hooks claude
-      aos runtime hooks codex --launcher /project/.aos-pr-skills/aos
+      aos machine hooks claude
+      aos machine hooks codex --launcher /project/.aos-pr-skills/aos
     """
     if launcher:
         command = shlex.quote(str(launcher))

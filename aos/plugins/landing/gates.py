@@ -20,12 +20,26 @@ class Manifest(Wire):
     required: tuple[Name, ...]
 
 
+def green(output):
+    """Accept a final success record, optionally followed by a runner explanation."""
+    lines = output.rstrip().splitlines()
+    if not lines:
+        return False
+    status, separator, reason = lines[-1].partition(" — ".encode())
+    return status in (b"RESULT: OK", b"RESULT: PASS") and (
+        not separator or bool(reason.strip())
+    )
+
+
 def build(forge, view, pr, plan, signoff, cfg, required, proof):
     steps = []
     verify = cfg.get("AOS_VERIFY_CMD")
     runner = cfg.get("AOS_GATE_RUNNER")
     if verify:
-        steps.append([verify, str(pr), view.evidence.head])
+        # Only this two-token legacy form is supported. Never evaluate env as shell.
+        recipe = re.fullmatch(r"just ([A-Za-z][A-Za-z0-9_-]*)", verify)
+        argv = ["just", "--justfile", "justfile", recipe[1]] if recipe else [verify]
+        steps.append([*argv, str(pr), view.evidence.head])
     if runner:
         manifest = msgspec.json.decode(_file(forge, view.tip, MANIFEST), type=Manifest)
         names = list(dict.fromkeys([*manifest.required, *required]))
@@ -71,7 +85,9 @@ def execute(root, job):
     """Check the trusted primary checkout before each explicit operator action."""
     try:
         for command, *args in job["steps"]:
-            path = root / command
+            recipe = command == "just" and args[:2] == ["--justfile", "justfile"]
+            path = root / ("justfile" if recipe else command)
+            modes = (b"100755 blob ", b"100644 blob ") if recipe else (b"100755 blob ",)
             if (
                 root.name == ".git"
                 or not (root / ".git").is_dir()
@@ -84,15 +100,15 @@ def execute(root, job):
             if (
                 _git(root, "rev-parse", "HEAD").decode().strip() != base
                 or _git(root, "status", "--porcelain", "--untracked-files=normal")
-                or not _git(root, "ls-tree", base, "--", relative).startswith(
-                    b"100755 blob "
-                )
+                or not _git(root, "ls-tree", base, "--", relative).startswith(modes)
                 or _git(root, "show", f"{base}:{relative}") != path.read_bytes()
             ):
                 raise Refused("landing.gate_checkout_changed")
             with TemporaryFile() as output:
                 result = subprocess.run(
-                    [str(path), *args],
+                    ["just", "--justfile", str(path), *args[2:]]
+                    if recipe
+                    else [str(path), *args],
                     cwd=root,
                     stdin=subprocess.DEVNULL,
                     stdout=output,
@@ -101,12 +117,8 @@ def execute(root, job):
                     check=False,
                 )
                 output.seek(max(0, output.tell() - 1024))
-                lines = output.read().rstrip().splitlines()
-            if (
-                result.returncode
-                or not lines
-                or lines[-1] not in (b"RESULT: OK", b"RESULT: PASS")
-            ):
+                passed = green(output.read())
+            if result.returncode or not passed:
                 raise Refused("landing.gate_not_green")
     except (subprocess.SubprocessError, OSError) as exc:
         raise Refused("landing.gate_unavailable") from exc

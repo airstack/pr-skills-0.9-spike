@@ -55,3 +55,12 @@ creating WAL sidecars. A live database uses a read-only transaction.
 A transition during a closed-file read asks the collector to retry. Missing
 enrollment returns no fleet. A previous fleet awaiting migration returns
 `pending_migration`. The adapter never initializes a missing store.
+
+## Check registration after a checkout
+
+Run `aos --operator setup doctor` in the installed checkout. A group-writable
+adapter or directory can prevent registration even when runtime bytes match.
+Review the warning, then run `aos --operator setup repair-adapter` and repeat
+the check. Repair verifies the running package, refuses unexpected Python
+siblings, ownership mismatches and links, and removes only group and other
+write bits. It never edits the repository tools or registers the adapter.
