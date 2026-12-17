@@ -1,5 +1,6 @@
 import click
 
+from .repair import repair
 from .start import start
 from .status import status
 from .stop import stop
@@ -15,5 +16,5 @@ def watcher():
     """
 
 
-for command in (start, status, stop):
+for command in (start, status, stop, repair):
     watcher.add_command(command)
