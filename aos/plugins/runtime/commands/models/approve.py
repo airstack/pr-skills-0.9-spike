@@ -20,6 +20,6 @@ def approve(workspace, **params):
     """Apply a time-limited operator override tied to this role's policy.
 
     Example
-      aos models approve designer --effort high --minutes 30 --reason "Owner requested a longer design pass"
+      aos --operator fleet models approve designer --lane deploy --effort high --minutes 30 --reason "Owner requested a longer design pass"
     """
     submit(workspace, "approve", **params)

@@ -470,6 +470,7 @@ class MergeForge(FakeForge):
 class PublicationFixture(unittest.TestCase):
     prs = (7,)
     forge_type = MergeForge
+    lane = None
 
     def setUp(self):
         import os
@@ -495,7 +496,7 @@ class PublicationFixture(unittest.TestCase):
         enrollment.initialize(directory, self.forge.repo, "node", registry(), decode)
         self.operator = operator = stack.enter_context(connect(directory))
 
-        def bind(parent, role, name):
+        def bind(parent, role, name, **options):
             self.ok(
                 parent,
                 "seat.bind",
@@ -506,6 +507,7 @@ class PublicationFixture(unittest.TestCase):
                 parent=None if parent is operator else parent.caller.seat,
                 route=name,
                 routing_verified=True,
+                **options,
             )
             return stack.enter_context(connect(directory, Caller(name, "e-" + name)))
 
@@ -533,16 +535,21 @@ class PublicationFixture(unittest.TestCase):
             source="fixture",
             rows=[{**row, "pr": pr} for pr in self.prs],
         )
-        owner = bind(self.root, "owner", "o")
+        supervisor = (
+            bind(self.root, "coordinator", "c", lane=self.lane)
+            if self.lane
+            else self.root
+        )
+        owner = bind(supervisor, "owner", "o")
         self.ok(
-            self.root,
+            supervisor,
             "scheduler.reserve",
             owner="o",
             request="req",
             terminal="land",
             prs=list(self.prs),
         )
-        self.ok(self.root, "scheduler.dispatch", owner="o", request="req")
+        self.ok(supervisor, "scheduler.dispatch", owner="o", request="req")
         bind(owner, "implementer", "i")
         readers = [bind(owner, "reviewer", n) for n in ("r1", "r2", "r3")]
         self.merger = bind(self.root, "merger", "m")
@@ -683,6 +690,39 @@ class BatchPublication(PublicationFixture):
 
 
 class Publication(PublicationFixture):
+    def refresh_queue(self, now):
+        import json
+
+        # Offer validity and freshness of underlying PR evidence are independent.
+        row = json.loads(self.root.state.read("scheduler/pr/7")[1])
+        self.ok(
+            self.operator,
+            "scheduler.sync",
+            source="fixture",
+            started_ms=now // 1_000_000,
+            generation=2,
+            rows=[{**row, "generation": 2}],
+        )
+
+    def test_relayed_offer_survives_four_minutes_without_extending_claim(self):
+        from time import time_ns
+        from unittest.mock import patch
+
+        ticket = self.ok(self.root, "landing.select")["ticket"]
+        now = time_ns() + 240_000_000_000
+        with patch("aos.core.engine.time_ns", return_value=now):
+            self.assertFalse(self.ok(self.operator, "landing.remind")["reminded"])
+            self.assertEqual(
+                self.root.provider_call("landing.ready", {}).code,
+                "scheduler.refresh_required",
+            )
+            self.refresh_queue(now)
+            self.assertEqual(self.ok(self.root, "landing.ready")["ticket"], ticket)
+            self.claim(ticket=ticket)
+            self.assertEqual(
+                self.ok(self.root, "landing.ready")["remaining_ms"], 60_000
+            )
+
     def test_worker_reminds_once_without_selecting_or_granting(self):
         from time import time_ns
         from unittest.mock import patch
@@ -692,7 +732,9 @@ class Publication(PublicationFixture):
             self.operator.call("landing.remind", {}).code, "provider_required"
         )
         self.assertFalse(self.ok(self.operator, "landing.remind")["reminded"])
-        with patch("aos.core.engine.time_ns", return_value=time_ns() + 61_000_000_000):
+        now = time_ns() + 301_000_000_000
+        with patch("aos.core.engine.time_ns", return_value=now):
+            self.refresh_queue(now)
             self.assertTrue(self.ok(self.operator, "landing.remind")["reminded"])
             self.assertFalse(self.ok(self.operator, "landing.remind")["reminded"])
             self.assertTrue(self.operator.state.pending("landing/offer"))

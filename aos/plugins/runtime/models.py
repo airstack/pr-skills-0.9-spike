@@ -134,7 +134,7 @@ def choose(ctx, p, *, record):
     )
     vendors = set((previous or {}).get("vendors", ()))
     selected, gaps = select_routes(policy, models, effort, notes, vendors, ctx)
-    if record and selected and p.pr:
+    if record and selected and not gaps and p.pr:
         key = f"runtime/pick/{p.pr}/{policy.role}"
         value = {
             "models": [route.model for route in selected],

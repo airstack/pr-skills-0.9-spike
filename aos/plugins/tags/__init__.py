@@ -5,6 +5,7 @@ from aos.core.types import Head, Number
 from aos.plugins import effects
 from aos.plugins.rounds.contracts import Evidence
 from aos.plugins.rounds.rules import verify_current
+from aos.plugins.scheduler.signals import notify
 
 from . import feedback
 
@@ -117,6 +118,7 @@ def confirm(ctx, p):
                 "body": p.body,
             },
         )
+        notify(ctx, p.pr, "pr.signoff", owner=ctx.actor.seat)
     return {"phase": "confirmed", "comment": p.comment}
 
 

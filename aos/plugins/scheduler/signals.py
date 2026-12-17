@@ -145,12 +145,6 @@ def extract(node, fetch, *, progress=None):
 def wake(ctx, pr, old, current):
     if not old:
         return
-    responsible = ctx.get(f"reservation/pr/{pr}")
-    if not responsible:
-        return
-    assignment = ctx.get("assignment/" + responsible["owner"])
-    if not assignment or assignment["phase"] != "dispatched":
-        return
     reason = "pr.links"
     if old["state"] != current["state"]:
         reason = "pr.state"
@@ -165,6 +159,19 @@ def wake(ctx, pr, old, current):
             reason = "pr.ci"
         elif before["mergeable"] != after["mergeable"]:
             reason = "pr.mergeability"
+    notify(ctx, pr, reason)
+
+
+def notify(ctx, pr, reason, *, owner=None):
+    """Coalesce local confirmations and forge observations on the same PR."""
+    responsible = ctx.get(f"reservation/pr/{pr}")
+    if not responsible:
+        return
+    assignment = ctx.get("assignment/" + responsible["owner"])
+    if not assignment or assignment["phase"] != "dispatched":
+        return
+    if owner is not None and assignment["owner"] != owner:
+        return
     seats = {assignment["owner"], assignment["supervisor"]}
     lease = ctx.get("landing/lease") or {}
     if (

@@ -10,6 +10,7 @@ import click
 import msgspec
 
 from ..api import Context, Refused
+from ..context import machine_output
 from ..identity import actor_for
 from ..tracing import record
 from . import active
@@ -270,7 +271,7 @@ def dispatch(ctx):
             result["exit"],
             (time_ns() - started) // 1000,
         )
-    if not opts["json_output"] and not opts["raw_json"] and not path.startswith("api."):
+    if not opts["json_output"] and not opts["raw_json"] and not machine_output(path):
         from ..output import render
 
         if preview:

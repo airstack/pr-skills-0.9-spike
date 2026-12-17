@@ -88,6 +88,14 @@ def load(root, role):
             return ()
         # Queue is a coordination identity without a distributed role skill.
         names = [] if role == "queue" and skill not in locked else [skill]
+        shared = ".agents/skills/pr-protocol/"
+        if names and shared + "SKILL.md" in locked:
+            names.append(shared + "SKILL.md")
+            if (
+                role in {"director", "work-on-issue"}
+                and shared + "landing.md" in locked
+            ):
+                names.append(shared + "landing.md")
         names.extend(required(home, role))
         pages = []
         for name in dict.fromkeys(names):

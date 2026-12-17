@@ -119,7 +119,9 @@ class Runtime(unittest.TestCase):
 
     def test_no_silent_downgrade_or_missing_panel(self):
         self.command("avoid", "codex", "--minutes", "2", "--reason", "quota")
-        picks = self.command("pick", "council", exit_code=1)["data"]
+        picks = self.command("pick", "council", "--pr", "17", exit_code=1)["data"]
+        with self.workspace.authority() as authority:
+            self.assertFalse(authority.state.read("runtime/pick/17/council")[1])
         self.assertEqual(picks["gaps"], ["astra"])
         self.assertEqual(len(picks["choices"]), 1)
         blocked = self.command(
@@ -288,6 +290,153 @@ class Runtime(unittest.TestCase):
         self.assertEqual(result.exit_code, 1)
         self.assertIn("runtime.invalid_machine", result.output)
         self.assertEqual(list(self.root.iterdir()), [self.config])
+
+    def test_setup_and_pick_for_every_seat_alias_and_harness_block(self):
+        from typing import get_args
+
+        from aos.cli import cli
+        from aos.plugins.seats import Role
+
+        self.machine["options"] = {"claudeAgent/opus": {"fastMode": True}}
+        self.policy["roles"]["director"]["compaction"]["compactAt"] = " 120 k "
+        self.save()
+        aliases = {"owner": "review-owner", "reviewer": "review-reader"}
+        with patch("aos.cli.Workspace", return_value=self.workspace):
+            runner = CliRunner(env={"AOS_RAW_JSON": None})
+            report = runner.invoke(cli, ["setup", "check"])
+            self.assertEqual(report.exit_code, 0, report.output)
+            self.assertEqual(report.output.count("proxy_excluded"), 1)
+            self.assertIn("Advisory", report.output)
+            self.assertLess(len(report.output), 500)
+            for name in get_args(Role):
+                with self.subTest(name=name):
+                    for args in [
+                        ["setup", "check", "--role", name],
+                        ["fleet", "models", "pick", name],
+                    ]:
+                        result = runner.invoke(cli, ["--raw-json", *args])
+                        self.assertEqual(result.exit_code, 0, result.output)
+                        data = json.loads(result.stdout)
+                        row = data["roles"][0] if args[0] == "setup" else data["data"]
+                        self.assertEqual(row["role"], aliases.get(name, name))
+                        self.assertTrue(row["choices"])
+            self.assertTrue(
+                self.command("pick", "council")["data"]["choices"][1]["options"][
+                    "fastMode"
+                ]
+            )
+            block = self.machine["harnessModels"]["codex"][0]["unusable"] = {
+                "class": "quota"
+            }
+            self.save()
+            args = ["--role", "implementer", "--harness", "codex"]
+            result = runner.invoke(cli, ["setup", "check", *args])
+            self.assertEqual(result.exit_code, 1)
+            self.assertIn(
+                "aos fleet models explain implementer --harness codex", result.output
+            )
+            gap = self.command("pick", *args[1:], exit_code=1)
+            self.assertEqual(gap["outcome"], "refused")
+            self.assertEqual(gap["code"], "runtime.route_missing")
+            self.assertIn("disabled", gap["data"]["notes"])
+            block["until"] = "2020-01-01T00:00:00Z"
+            self.save()
+            self.command("pick", *args[1:])
+            self.assertIn(
+                "security-reader",
+                self.command("pick", "pr-reviewer", exit_code=1)["next"]["action"],
+            )
+            from datetime import UTC, datetime
+
+            self.policy = {"schema": 1}
+            self.machine["discoveredAt"] = datetime.now(UTC).isoformat()
+            del self.machine["instances"]["untrusted"]
+            self.save()
+            self.command("pick", "owner")
+            clean = runner.invoke(cli, ["setup", "check"])
+            self.assertEqual(clean.exit_code, 0, clean.output)
+            self.assertNotIn("Advisory", clean.output)
+            self.assertNotIn("Problem", clean.output)
+
+    def test_director_dispatch_does_not_widen_or_persist_approval(self):
+        from dataclasses import replace
+
+        from aos.core.api import Caller
+
+        self.bind("codex")
+        operator = self.workspace
+        self.workspace = replace(operator, caller=Caller("d", "exec"))
+        with self.workspace.authority() as authority:
+            result = authority.call(
+                "seat.bind",
+                {
+                    "role": "coordinator",
+                    "seat": "c",
+                    "parent": "d",
+                    "identity": "lane",
+                    "execution": "coord",
+                    "lane": "deploy",
+                    "route": "t3:c",
+                    "routing_verified": True,
+                },
+            )
+            self.assertEqual(result.exit_code, 0, result)
+        for role in ("ruler", "merger"):
+            one = self.command(
+                "pick", role, "--effort", "low", "--reason", "one dispatch"
+            )
+            self.assertEqual(one["data"]["choices"][0]["effort"], "low")
+            self.assertEqual(
+                self.command("pick", role)["data"]["choices"][0]["effort"], "medium"
+            )
+        args = (
+            "approve",
+            "ruler",
+            "--effort",
+            "high",
+            "--reason",
+            "owner requested deploy only",
+            "--lane",
+            "deploy",
+        )
+        self.command(*args, exit_code=1)
+        coordinator = replace(operator, caller=Caller("c", "coord"))
+        self.workspace = coordinator
+        self.assertEqual(
+            self.command("pick", "ruler")["data"]["choices"][0]["effort"], "medium"
+        )
+        self.workspace = operator
+        self.command(*args)
+        self.assertEqual(
+            self.command("pick", "ruler")["data"]["choices"][0]["effort"], "medium"
+        )
+        self.workspace = coordinator
+        self.assertEqual(
+            self.command("pick", "ruler")["data"]["choices"][0]["effort"], "high"
+        )
+
+    def test_harness_fragments_and_callbacks_are_json_even_in_text_mode(self):
+        from aos.cli import cli
+
+        self.bind("codex")
+        runner = CliRunner(env={"AOS_RAW_JSON": None})
+        with patch("aos.cli.Workspace", return_value=self.workspace):
+            for flags in [[], ["--trace"]]:
+                result = runner.invoke(cli, [*flags, "machine", "hooks", "codex"])
+                self.assertIn("PostCompact", json.loads(result.stdout)["hooks"])
+                for event in ["PreCompact", "PostCompact"]:
+                    result = runner.invoke(
+                        cli,
+                        [*flags, "hook", "observe", "codex", event],
+                        input=json.dumps({"session_id": "local"}),
+                    )
+                    self.assertEqual(result.exit_code, 0, result.output)
+                    if event == "PreCompact":
+                        self.assertEqual(result.stdout, "")
+                    else:
+                        self.assertIn(
+                            "handoff", json.loads(result.stdout)["systemMessage"]
+                        )
 
     def test_hook_examples_and_file_ranges(self):
         from aos.plugins.runtime.commands import read_files, runtime

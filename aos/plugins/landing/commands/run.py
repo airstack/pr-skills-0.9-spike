@@ -48,6 +48,16 @@ def reconcile(lease, repo):
     }
 
 
+def unused(lease):
+    return response("landing.insufficient_lease", status=1) | {
+        "next": {
+            "actor": lease["root"],
+            "condition": "confirm merger shutdown and no attempted publication",
+            "cmd": f"aos pr landing release {lease['pr']} --head {lease['head']} --generation {lease['generation']}",
+        }
+    }
+
+
 @click.command()
 @click.option(
     "--generation",
@@ -92,7 +102,7 @@ def run(workspace, generation, wait, publish, verbose):
         if lease["phase"] != "claimed" or lease.get("effect"):
             return reconcile(lease, repo)
         if remaining <= 0:
-            raise Refused("landing.insufficient_lease")
+            return unused(lease)
         try:
             child = ctx.run(
                 "pr.landing.merge",
@@ -112,6 +122,11 @@ def run(workspace, generation, wait, publish, verbose):
                 "unavailable", status=2, outcome="unavailable", retry="safe"
             )
         answer = plain(child)
+        if child.code in {"landing.expired_reconcile", "landing.insufficient_lease"}:
+            latest, _ = grant(workspace, generation)
+            if latest.get("effect") or latest["phase"] != "claimed":
+                return reconcile(latest, repo)
+            return unused(latest)
         if child.code == "protocol.required":
             answer["next"] = {
                 "actor": lease["merger"],
@@ -120,9 +135,24 @@ def run(workspace, generation, wait, publish, verbose):
         if child.code == "merged_pending_reconciliation":
             answer["data"] = {**identity, **answer["data"]}
             break
+        if child.code == "landing.manual_ci_required":
+            ctx.instruct(
+                "Ask a human to start CI on this head. Only the repository owner can change the target branch's merge-as-is policy. Do not push a bring-forward commit to trigger CI."
+            )
+            return answer
+        if child.code in {
+            "landing.local_gate_evidence_required",
+            "landing.gate_approval_required",
+        }:
+            ctx.instruct(
+                "Return the unused grant to the supervisor. Have the operator verify the queued head with aos --operator pr landing gates before a new claim."
+            )
+            return answer
         if child.code not in ("landing.checks_pending", "landing.green_ci_required"):
             return answer
         _, remaining = grant(workspace, generation)
+        if remaining <= 0:
+            return unused(lease)
         if ctx.dry_run or min(remaining, end - monotonic()) < 5:
             cmd = (
                 f"aos pr landing run --generation {generation} --wait {wait} --publish"

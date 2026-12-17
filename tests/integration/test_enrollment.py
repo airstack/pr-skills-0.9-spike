@@ -55,6 +55,61 @@ class Enrollment(unittest.TestCase):
         self.assertEqual(reply.exit_code, 0, (reply.output, reply.exception))
         return reply.output
 
+    def test_all_previous_writers_and_active_stores_must_agree(self):
+        from aos.core.preflight import migration_source, require_empty
+
+        primary, linked = self.primary, self.link
+        common = primary / ".git"
+        default = primary / ".aos-pr-skills/state"
+        source = primary / ".aos"
+        source.mkdir()
+        shared = Path(".aos-pr-skills/config/pr-skills.env")
+        with patch.dict("os.environ", {"AOS_DIR": "", "AOS_PR_SKILLS_ENV": ""}):
+            self.assertEqual(migration_source(common), default)
+            (source / "fleet.json").touch()
+            with self.assertRaisesRegex(Refused, "migration_required"):
+                require_empty(common)
+            with self.assertRaisesRegex(Refused, "ambiguous_store"):
+                migration_source(common)
+            (primary / shared).parent.mkdir(parents=True)
+            (primary / shared).write_text('AOS_DIR=".aos"\n')
+            self.assertEqual(migration_source(common), source)
+            (linked / shared).parent.mkdir(parents=True)
+            for value in (
+                "",
+                'AOS_DIR=".aos-pr-skills/state"',
+                'AOS_DIR="../repo/.aos"',
+                'AOS_DIR="/other"',
+                "AOS_DIR=.aos",
+                'AOS_DIR=".aos"\nAOS_DIR=".aos"',
+            ):
+                (linked / shared).write_text(value + "\n")
+                with (
+                    self.subTest(value=value),
+                    self.assertRaisesRegex(Refused, "ambiguous_store"),
+                ):
+                    migration_source(common)
+            (linked / shared).write_text(f'AOS_DIR="{source}"\n')
+            self.assertEqual(migration_source(common), source)
+            with (
+                patch.dict("os.environ", {"AOS_DIR": ".aos-pr-skills/state"}),
+                self.assertRaisesRegex(Refused, "ambiguous_store"),
+            ):
+                migration_source(common)
+            default.mkdir()
+            for name in ("fleet.json", "inbox.sqlite3", "inbox.sqlite3-wal"):
+                (default / name).touch()
+                with (
+                    self.subTest(name=name),
+                    self.assertRaisesRegex(Refused, "ambiguous_store"),
+                ):
+                    migration_source(common)
+                (default / name).unlink()
+            source.rename(self.base / "away")
+            source.symlink_to(self.base / "away")
+            with self.assertRaisesRegex(Refused, "ambiguous_store"):
+                migration_source(common)
+
     def test_share_only_the_enrolled_authority(self):
         root = location(self.primary)
         self.assertEqual(location(self.link), root)

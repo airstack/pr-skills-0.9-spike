@@ -57,6 +57,66 @@ class Lifecycle(unittest.TestCase):
             evidence="shutdown",
         )
 
+    def test_parent_retires_children_and_inventory_shows_lane_hold(self):
+        self.ok(
+            self.root_actor,
+            "seat.bind",
+            **self.binding("c", role="coordinator", lane="deploy"),
+        )
+        lane = self.session("c")
+        self.ok(lane, "seat.bind", **self.binding("o", role="owner", parent="c"))
+        self.ok(self.op, "control.hold", lane="deploy", token="parked")
+        rows = self.ok(lane, "seat.inventory")["seats"]
+        self.assertEqual([x["seat"] for x in rows], ["c", "o"])
+        self.assertEqual(rows[1]["paused"], {"lane/deploy": "parked"})
+        self.ok(self.op, "control.release", lane="deploy", token="parked")
+        self.assertEqual(self.ok(lane, "seat.inventory")["seats"][1]["paused"], {})
+        # Supply the same complete empty inventory a managed scheduler requires.
+        result = self.op.provider_call(
+            "scheduler.sync",
+            {
+                "source": "example",
+                "generation": 1,
+                "started_ms": self.time.return_value // 10**6,
+                "rows": [],
+            },
+        )
+        self.assertEqual(result.exit_code, 0, result)
+        intent = {"owner": "o", "request": "work"}
+        self.ok(lane, "scheduler.reserve", **intent, issues=[42], terminal="build")
+        self.ok(lane, "scheduler.dispatch", **intent)
+        owner = self.session("o")
+        self.ok(
+            owner,
+            "seat.bind",
+            **self.binding("r", role="reviewer", parent="o", issue=42),
+        )
+        retire = {
+            "seat": "o",
+            "execution": "e-o",
+            "evidence": "settled",
+            "release_request": "work",
+        }
+        self.assertEqual(lane.call("seat.retire", retire).code, "seat.active_children")
+        reader = {"seat": "r", "execution": "e-r"}
+        self.assertEqual(
+            owner.call("seat.retire", reader).code, "seat.shutdown_required"
+        )
+        self.ok(owner, "seat.retire", **reader, evidence="finished")
+        self.assertEqual(
+            lane.call("seat.retire", {**retire, "release_request": "other"}).code,
+            "scheduler.stale_request",
+        )
+        self.assertEqual(self.ok(self.op, "issue.inspect", issue=42)["owner"], "o")
+        self.ok(lane, "seat.retire", **retire)
+        self.assertIsNone(self.ok(self.op, "issue.inspect", issue=42)["owner"])
+        self.assertEqual(
+            [x["seat"] for x in self.ok(lane, "seat.inventory")["seats"]], ["c"]
+        )
+        ended = self.ok(lane, "seat.inventory", retired=True)["seats"][1:]
+        self.assertEqual([x["state"] for x in ended], ["retired", "retired"])
+        self.assertTrue(all(x["ended_ms"] and not x["request"] for x in ended))
+
     def test_retire_keeps_other_control_recipients_without_escalating(self):
         self.ok(self.root_actor, "seat.bind", **self.binding("other"))
         self.ok(self.op, "control.hold", token="pause")

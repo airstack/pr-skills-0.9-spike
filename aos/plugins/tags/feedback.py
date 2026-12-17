@@ -12,6 +12,7 @@ from aos.plugins.rounds.contracts import Disposition, Evidence
 from aos.plugins.rounds.evidence import normalized
 from aos.plugins.rounds.rules import _matching, verify_current
 from aos.plugins.scheduler import guard
+from aos.plugins.scheduler.signals import notify
 
 Action = Literal[
     "verdict",
@@ -263,6 +264,8 @@ def confirm(ctx, p):
         )
         ctx.delete(signoff)
         ctx.notify("seat/" + pending["owner"], "tag.signoff.invalidated", address)
+    if p.action == "review-release":
+        notify(ctx, p.pr, "pr.review-release", owner=pending["owner"])
     result = {"phase": "confirmed", "comment": p.comment}
     ctx.put(path, {"fingerprint": pending["fingerprint"], **result})
     return result

@@ -187,6 +187,91 @@ class Workspaces(unittest.TestCase):
         self.assertEqual(status["omitted"], 2)
         self.assertEqual(status["linked_dependencies"], [".venv"])
 
+    def test_dependency_sweep_flags_cross_tree_packages_even_on_clean_git_status(self):
+        (self.repo / ".gitignore").write_text("node_modules\n.readers/\n")
+        self.commit(self.repo)
+        branch = self.local.inspect()["branch"]
+        tree = Path(self.local.create("reader", "HEAD")["path"])
+        modules = self.repo / "node_modules"
+        (modules / "@tools").mkdir(parents=True)
+        (modules / ".bin").mkdir()
+        (modules / ".pnpm/lib").mkdir(parents=True)
+        (modules / "lib").symlink_to(".pnpm/lib")
+        self.assertFalse(self.view("dirty", "--base-branch", branch)["dirty"])
+        child = self.repo / ".readers/other"
+        git(self.repo, "worktree", "add", "--detach", "--quiet", child)
+        (modules / "runner").symlink_to(child)
+        (modules / "@tools/test").symlink_to(tree / ".gitignore")
+        (modules / ".bin/cli").symlink_to(self.repo.parent / "pruned" / "cli")
+        nested = self.repo / "packages/sub/node_modules"
+        nested.parent.mkdir(parents=True)
+        nested.symlink_to(tree / "node_modules")
+        checks = self.view("dirty", "--base-branch", branch, status=1)
+        self.assertEqual(checks["count"], 0)
+        self.assertEqual(
+            checks["linked_dependencies"],
+            [
+                "node_modules/.bin/cli",
+                "node_modules/@tools/test",
+                "node_modules/runner",
+                "packages/sub/node_modules",
+            ],
+        )
+        short = self.view("dirty", "--base-branch", branch, "--max", "1", status=1)
+        self.assertEqual((short["linked_count"], short["linked_omitted"]), (4, 3))
+        with self.assertRaisesRegex(Refused, "linked_dependency"):
+            self.local.inspect()
+        self.assertTrue(nested.is_symlink())
+        self.assertTrue((tree / ".gitignore").exists())
+
+    def test_review_worktree_cannot_prepare_with_shared_nested_dependencies(self):
+        tree = Path(self.local.create("reader", "HEAD")["path"])
+        shared = self.repo / "node_modules"
+        shared.mkdir()
+        child = tree / "packages/sub/node_modules"
+        child.parent.mkdir(parents=True)
+        child.symlink_to(shared)
+        with self.assertRaisesRegex(Refused, "linked_dependency"):
+            self.local.inspect("reader")
+        self.assertTrue(child.is_symlink())
+        self.assertTrue(shared.is_dir())
+
+    def test_separate_git_directory_uses_verified_primary_for_linked_checkout(self):
+        from aos.core.local_config import primary, settings
+        from aos.plugins.telemetry.projection import gitdir
+
+        home = self.repo.parent / "separate primary"
+        common = self.repo.parent / "metadata" / "external"
+        common.parent.mkdir()
+        home.mkdir()
+        git(home, "init", "--quiet", "--separate-git-dir", common)
+        (home / "tracked").write_text("content")
+        self.commit(home)
+        linked = self.repo.parent / "linked"
+        git(home, "worktree", "add", "--detach", "--quiet", linked)
+        self.assertEqual(location(linked).parent, common)
+        self.assertEqual(gitdir(linked), common)
+        with self.assertRaisesRegex(ValueError, "missing pr-skills-primary"):
+            primary(common)
+        marker = common / "pr-skills-primary"
+        for wrong in (linked, self.repo, "relative"):
+            marker.write_text(str(wrong) + "\n")
+            with self.assertRaisesRegex(ValueError, "invalid pr-skills-primary"):
+                primary(common)
+        marker.write_text(str(home) + "\n")
+        config = home / ".aos-pr-skills/config"
+        config.mkdir(parents=True)
+        (config / "pr-skills.local.env").write_text('AOS_MACHINE_ALIAS="mine"\n')
+        self.assertEqual(
+            settings(primary(gitdir(linked)), linked)["AOS_MACHINE_ALIAS"], "mine"
+        )
+        initialize(location(linked), "org/project", "node", registry(), decode)
+        workspace = Local(replace(self.ws, root=location(linked)))
+        self.assertEqual(workspace.primary(), home)
+        self.assertEqual(workspace.inspect()["path"], str(home))
+        self.assertTrue(Path(workspace.scratch()["path"]).is_relative_to(home))
+        self.assertFalse((common.parent / ".aos-work").exists())
+
     def test_repo_commands_do_not_run_in_checkout_or_status(self):
         marker = self.repo.parent / "executed"
         (self.repo / ".gitattributes").write_text("tracked filter=custom\n")

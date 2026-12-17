@@ -3,6 +3,7 @@
 import json
 import shutil
 import sqlite3
+import subprocess
 import tempfile
 import unittest
 from contextlib import closing
@@ -362,8 +363,15 @@ class Migration(unittest.TestCase):
         (self.src / "fleet/director.md").unlink()
         primary = self.root / "consumer"
         common = primary / ".git"
-        common.mkdir(parents=True)
-        source = shutil.copytree(self.src, primary / ".aos-pr-skills/state")
+        subprocess.run(["git", "init", "-q", primary], check=True)
+        source = shutil.copytree(self.src, primary / ".aos")
+        default = primary / ".aos-pr-skills/state"
+        default.mkdir(parents=True)
+        (default / ".gitignore").write_text("*\n")
+        config = primary / ".aos-pr-skills/config"
+        config.mkdir()
+        (config / "pr-skills.env").write_text('AOS_DIR=".aos"\n')
+        (config / "pr-skills.local.env").write_text(f'AOS_DIR="{source}"\n')
         original = (source / "fleet.json").read_bytes()
         before = inspect(self.src)
         flags = (
@@ -385,9 +393,6 @@ class Migration(unittest.TestCase):
 
         with (
             patch("aos.cli.location", return_value=common / "aos"),
-            patch(
-                "aos.plugins.migration.operator.previous_stores", return_value={source}
-            ),
             patch.dict(
                 "os.environ", {"AOS_AGENT": "", "AOS_EXECUTION": "", "AOS_SEAT": ""}
             ),
@@ -413,6 +418,12 @@ class Migration(unittest.TestCase):
                 self.assertEqual(res.exit_code, 0, res.exception)
                 self.assertEqual(json.loads(res.output)["phase"], "staged")
                 staged = (source / "fleet.json").read_bytes()
+                competing = default / "inbox.sqlite3"
+                competing.touch()
+                self.assertRegex(
+                    str(invoke("rollback", *flags).exception), "ambiguous_store"
+                )
+                competing.unlink()
                 bad = invoke("rollback", self.src, "--expect", "stale", *flags[3:])
                 self.assertRegex(str(bad.exception), "backup_changed")
                 for plan in (

@@ -41,19 +41,43 @@ def setup(report):
     for name, available in report["commands"].items():
         if not available:
             yield f"Missing operation: {name}"
+    advice = set()
+    if report["inventory"] != "current":
+        advice.add("inventory age " + report["inventory"])
+    if report["roles"]:
+        yield f"Model routes checked: {len(report['roles'])}"
     for role in report["roles"]:
-        yield f"  {role['role']}: {role['choices']} available, {role['missing']} missing"
-        for note in role["notes"]:
-            yield "    " + note
+        advice.update(role["notes"])
+        if role["missing"] or not role["choices"]:
+            yield f"  {role['role']}: {role['choices']} available, {role['missing']} missing"
+            if report["checks"].get("fleet", "ok") == "ok":
+                target = report["source"]
+                flag = "" if target == "t3" else f" --harness {target}"
+                yield f"  Inspect: aos fleet models explain {role['role']}{flag}"
+    if advice:
+        yield "Advisory: " + ", ".join(sorted(advice))
+    for role, code in report.get("failed_roles", {}).items():
+        yield f"  {role}: {code}"
     for error in dict.fromkeys(report["errors"]):
         yield f"Problem: {error}"
-    if "runtime.invalid_policy" in report["errors"]:
-        directory = (
-            ".aos-pr-skills/config"
-            if report["mode"] == "installed"
-            else "the offline workspace’s config directory"
-        )
-        yield f"Check config.json in {directory}."
+    for error, name in [
+        ("runtime.invalid_policy", "config.json"),
+        ("runtime.invalid_machine", "config.local.json"),
+    ]:
+        if error in report["errors"]:
+            directory = (
+                ".aos-pr-skills/config"
+                if report["mode"] == "installed"
+                else "the offline workspace’s config directory"
+            )
+            yield f"Check {name} in {directory}."
+    if "runtime.ambiguous_reader" in report["errors"]:
+        yield "Choose --role review-reader or --role security-reader."
+    if any(
+        e.startswith("runtime.") or e.endswith(".route_missing")
+        for e in report["errors"]
+    ):
+        yield "Have the owner resolve setup changes, then rerun aos setup check."
     if ext := report.get("extensions"):
         yield f"Plugins: {', '.join(ext['plugins']) or 'none'}"
         yield f"Active: {ext['active'] or 'none'}"

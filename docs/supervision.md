@@ -11,8 +11,8 @@ root. The switch does not need a running wait, a seat's environment variables
 or a GitHub session.
 
 ```sh
-aos --repo-root . --operator switch
-aos --repo-root . --as director run-1 switch
+aos --repo-root . --operator watch overdue
+aos --repo-root . --as director run-1 watch overdue
 ```
 
 The switch opens the existing state database read-only. It probes the

@@ -76,7 +76,7 @@ def read(root, name):
 def tokens(value):
     if type(value) is int and 0 < value < 2**63:
         return value
-    match = re.fullmatch(r"(\d{1,10}(?:\.\d{1,6})?)([kKmM]?)", str(value))
+    match = re.fullmatch(r"\s*(\d{1,10}(?:\.\d{1,6})?)\s*([kKmM]?)\s*", str(value))
     if match:
         count = Decimal(match[1]) * {"": 1, "k": 1000, "m": 1000000}[match[2].lower()]
         if count > 0 and count == int(count):
@@ -105,7 +105,7 @@ def _entry(policy, role):
         keys.append("review-reader")
     keys.append("*")
     for key in keys:
-        item = policy["roles"].get(key, {})
+        item = policy.get("roles", {}).get(key, {})
         if "models" in item:
             return {field: item[field] for field in ROUTE_KEYS if field in item}
     return {
@@ -128,22 +128,33 @@ def _catalog(policy, machine):
     return catalog, aliases
 
 
+def _blocked(block):
+    until = block.get("until")
+    return not until or datetime.fromisoformat(until) > datetime.now(UTC)
+
+
 def _enabled(instance, model, aliases):
     if instance.get("enabled", True) is not True:
         return False
     for key, block in instance.get("unusable", {}).items():
-        if aliases.get(key, key) == model:
-            until = block.get("until")
-            if not until or datetime.fromisoformat(until) > datetime.now(UTC):
-                return False
+        if aliases.get(key, key) == model and _blocked(block):
+            return False
     return True
 
 
-def _options(instance, model, raw, machine):
+def _options(instance, model, aliases, machine):
     options = machine.get("options", {})
-    values = options.get(
-        f"{instance}/{model}", options.get(f"{instance}/{raw}", {"effort": "{effort}"})
-    )
+    values = options.get(f"{instance}/{model}")
+    if values is None:
+        values = next(
+            (
+                value
+                for key, value in options.items()
+                if key.startswith(instance + "/")
+                and aliases.get(key.split("/", 1)[1]) == model
+            ),
+            {"effort": "{effort}"},
+        )
     allowed = {
         "effort",
         "reasoning_effort",
@@ -196,7 +207,11 @@ def _routes(machine, catalog, aliases, proxy, via, harness):
             raw = candidate["model"] if harness else candidate
             model = aliases.get(raw, raw)
             vendor = catalog.get(model, {}).get("vendor")
-            if not _enabled(info, model, aliases):
+            if not _enabled(info, model, aliases) or (
+                harness
+                and candidate.get("unusable")
+                and _blocked(candidate["unusable"])
+            ):
                 notes.add("disabled")
                 continue
             if proxy is not True and (
@@ -209,7 +224,7 @@ def _routes(machine, catalog, aliases, proxy, via, harness):
                 options = {"slug": candidate.get("slug", model)}
                 efforts = candidate.get("efforts", [])
             else:
-                options = _options(instance, model, raw, machine)
+                options = _options(instance, model, aliases, machine)
                 efforts = []
             rows.append(
                 (

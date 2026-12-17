@@ -4,8 +4,8 @@ from ._fields import assignment, subjects
 
 expand = command(
     "scheduler.expand",
-    "Add one or more issues to an existing assignment.",
+    "Add issues to an assignment. Include an already open linked PR with --pr.",
     "--as d d1 scheduler expand o --request task7 --issue 43",
     *assignment(),
-    *subjects(include_pr=False, require_issue=True),
+    *subjects(require_issue=True),
 )

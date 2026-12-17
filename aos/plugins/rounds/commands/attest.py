@@ -26,10 +26,19 @@ from ..github import package
     multiple=True,
     help="Finding reference, required for a block.",
 )
+@click.option(
+    "--resolve-finding",
+    "resolved",
+    multiple=True,
+    help="After re-reading a body-only fix, name every earlier blocker of your own on this plan.",
+)
 @click.option("--edited", is_flag=True)
 @click.pass_obj
 def attest(workspace, pr, head, path, **payload):
     """Record this reader's result for exactly the assigned package.
+
+    Use the independent reviewer seat named on the plan. A reviewer sharing
+    the owner's session needs a fresh receiver and plan before reading.
 
     Example
       aos --as r r1 review attest 7 --head HEAD --plan ID --package review.md --verdict approved

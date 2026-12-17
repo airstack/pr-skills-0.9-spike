@@ -10,6 +10,7 @@ import msgspec
 
 from aos.core.api import Refused, encode
 from aos.core.types import Head
+from aos.plugins.protocol.pages import section
 
 from .contracts import Branch, Evidence, File, RepositoryID
 from .evidence import LEVELS, compact
@@ -58,11 +59,39 @@ def _policy(forge, base, cfg):
     docs = []
     for name in ("pr-review", "docs-only-prs"):
         key = "AOS_DOC_" + name.replace("-", "_").upper()
-        path = cfg.get(key, f".aos-pr-skills/policy/{name}.md").partition("#")[0]
-        docs.append(_file(forge, base, path))
+        path, marker, heading = cfg.get(
+            key, f".aos-pr-skills/policy/{name}.md"
+        ).partition("#")
+        body = _file(forge, base, path)
+        docs.append(section(body, heading).strip() if marker else body)
     policy = sha256(encode([priorities, restricted, docs])).hexdigest()
     exempt = bool(docs[1]) and sha256(docs[1].encode()).hexdigest() != DEFAULT_DOCS
-    return policy, priorities, restricted, exempt
+    # The root may attest a prose-only change. A docs exemption or priority
+    # rewrite is never eligible even if this PR still computes the same floor.
+    rules = sha256(encode([priorities, restricted, docs[1]])).hexdigest()
+    return policy, priorities, restricted, exempt, rules
+
+
+def landing_policy(forge):
+    """One read of the trusted policy for a whole queue diagnostic."""
+    try:
+        repo = forge.api(f"repos/{forge.repo}")
+        default = msgspec.convert(repo["default_branch"], Branch)
+        source = tip(forge, default)
+        cfg = _config(forge, source)
+        target = cfg.get("AOS_BASE_BRANCH") or default
+        base = source
+        if target != default:
+            base = tip(forge, target)
+            cfg = _config(forge, base)
+        policy = _policy(forge, base, cfg)[0]
+        if tip(forge, default) != source or (
+            target != default and tip(forge, target) != base
+        ):
+            raise Refused("review.observation_changed")
+        return {"policy": policy, "target": target}
+    except (ValueError, KeyError, TypeError, AttributeError) as exc:
+        raise Refused("review.invalid_observation") from exc
 
 
 def _labels(row):
@@ -149,7 +178,7 @@ def observation(forge, pr, issues, head):
             cfg = _config(forge, base)
         # Stacked and review-only PRs can still be reviewed under the default
         # branch policy. Their base cannot override it or authorize a landing.
-        policy, priorities, restricted, exempt = _policy(
+        policy, priorities, restricted, exempt, rules = _policy(
             forge, base if allowed else policy_tip, cfg
         )
         merge_base = msgspec.convert(
@@ -194,6 +223,7 @@ def observation(forge, pr, issues, head):
                 "target_allowed": allowed,
                 "repository_id": repository_id,
                 "policy": policy,
+                "policy_rules": rules,
                 "changed": count,
                 "summary": summary,
                 "issues": issues,

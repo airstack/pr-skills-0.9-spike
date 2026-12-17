@@ -20,7 +20,7 @@ from ..plans import Plans
     default=10,
     show_default=True,
     type=click.IntRange(0, 1000),
-    help="Maximum changed paths to show.",
+    help="Maximum paths per list of changed files or suspicious dependency links.",
 )
 @click.pass_obj
 def dirty(ws, base_branch, limit):

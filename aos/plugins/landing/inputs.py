@@ -6,7 +6,7 @@ import msgspec
 
 from aos.core.api import Name, Rev, Wire
 from aos.core.types import Head, Number
-from aos.plugins.rounds.contracts import Branch, Evidence, RepositoryID
+from aos.plugins.rounds.contracts import Branch, Evidence, Hash, RepositoryID
 
 Limit = Annotated[int, msgspec.Meta(ge=1, le=32)]
 
@@ -17,6 +17,11 @@ class Empty(Wire):
 
 class Select(Wire):
     limit: Limit = 1
+
+
+class Inspect(Select):
+    policy: Hash | None = None
+    target: Branch | None = None
 
 
 class Incident(Wire):

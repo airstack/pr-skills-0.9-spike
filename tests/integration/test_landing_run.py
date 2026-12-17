@@ -55,6 +55,41 @@ class LandingRun(PublicationFixture):
         self.assertEqual(replay["data"]["merge_sha"], result["data"]["merge_sha"])
         self.assertEqual(self.forge.put_count, 1)
 
+    def test_example_release_hook_replays_guidance_without_merging_twice(self):
+        import shutil
+        from pathlib import Path
+
+        from aos.core.extensions import activate, check
+        from aos.core.invocation.mount import bundled
+
+        self.claim()
+        checkout = self.operator.store.directory.parent
+        root = checkout / ".aos-pr-skills"
+        source = Path(__file__).resolve().parents[2] / "examples/version-intents"
+        shutil.copytree(source, root / "plugins/example/version-intents")
+        (root / "config").mkdir(parents=True)
+        (root / "config/pr-skills.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "aos": {"path": "runtime"},
+                    "plugins": ["plugins/example/version-intents"],
+                }
+            )
+        )
+        catalog = bundled(cli.commands)
+        with patch("aos.core.extensions.primary", return_value=checkout):
+            activate(
+                checkout, catalog, check(checkout, catalog)["digest"], operator=True
+            )
+        for _ in range(2):
+            result = self.invoke("--publish")
+            self.assertIn(
+                "aos release version pending --commit " + result["data"]["merge_sha"],
+                result["guidance"][0]["text"],
+            )
+        self.assertEqual(self.forge.put_count, 1)
+
     def test_lost_reply_cannot_retry(self):
         self.claim()
         original = self.forge.api
@@ -71,6 +106,22 @@ class LandingRun(PublicationFixture):
             self.assertEqual(result["retry"], "after-reconcile")
             self.assertIn("reconcile", result["next"]["cmd"])
         self.assertEqual(self.forge.put_count, 1)
+
+    def test_draft_is_returned_without_a_write(self):
+        self.claim()
+        self.forge.row["isDraft"] = True
+        self.assertEqual(self.invoke("--publish", code=1)["code"], "landing.draft")
+        self.assertEqual(self.forge.put_count, 0)
+
+    def test_short_budget_stops_and_names_the_unused_grant(self):
+        from time import time_ns
+
+        self.claim()
+        with patch("aos.core.engine.time_ns", return_value=time_ns() + 45_000_000_000):
+            result = self.invoke("--publish", code=1)
+        self.assertEqual(result["code"], "landing.insufficient_lease")
+        self.assertIn("landing release 7", result["next"]["cmd"])
+        self.assertEqual(self.forge.put_count, 0)
 
     def test_pending_does_not_create_an_intent(self):
         self.claim()

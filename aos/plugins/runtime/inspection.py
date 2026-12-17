@@ -14,7 +14,7 @@ from aos.core.local_config import primary, settings
 
 from .contracts import Role
 from .models import select_routes
-from .policy import compile_policy, read
+from .policy import compile_policy, read, role_key
 
 
 def markers(env):
@@ -159,6 +159,8 @@ def readiness(workspace, checkout, roles, harness):
                     errors.append(f"{role.role}.route_missing")
             except Refused as exc:
                 errors.append(str(exc))
+                if str(exc) not in {"runtime.invalid_role", "runtime.ambiguous_reader"}:
+                    report.setdefault("failed_roles", {})[role_key(name)] = str(exc)
     except Refused as exc:
         errors.append(str(exc))
     except (OSError, ValueError, TypeError):
