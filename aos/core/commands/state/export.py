@@ -19,5 +19,5 @@ def export(workspace, after, limit):
     """
     if workspace.caller != OPERATOR:
         raise click.ClickException("operator required")
-    with workspace.authority() as authority:
+    with workspace.authority(readonly=workspace.managed) as authority:
         emit(authority.state.export(after, limit))

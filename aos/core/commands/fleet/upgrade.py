@@ -15,10 +15,11 @@ from ...upgrade import change
 )
 @click.pass_obj
 def upgrade(workspace, apply, stopped):
-    """Preview a writer pin change for a paused fleet with compatible storage.
+    """Check whether the enrolled writer contract needs a transition.
 
-    Stop the watcher and all agents before applying. The target comes from
-    this installation. A new storage format requires a separate migration.
+    Compatible builds need no pause or apply step. For a contract change
+    on supported storage, pause and stop the old writers and watcher first.
+    A new storage format requires a separate migration.
 
     Example
       aos --operator fleet upgrade

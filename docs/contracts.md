@@ -14,9 +14,9 @@ alternative, register a second descriptor in [bundle.py](../aos/bundle.py)
 and select its ID in a fresh workspace. Configuration contains no import
 paths. The [registry](../aos/core/registry.py) checks dependencies, operation
 names, event matches and service ownership. The writer pin covers the
-published registry, writer version and, in an installed runtime, the
-artifact digest. For a compatible change use the operator's
-[upgrade procedure](packaging.md). Each checkout keeps its own launcher.
+published registry and writer contract. The installed artifact digest
+identifies the build independently. [Compatible builds](packaging.md#change-writers-on-an-enrolled-store)
+can overlap without a pause or migration. Each checkout keeps its own launcher.
 
 | Slot | Responsibility |
 | --- | --- |
