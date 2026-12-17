@@ -30,3 +30,11 @@ Use the existing unit, integration and installation suites. Keep common checks t
 Compare with the current spike on identical hardware and fixtures. Report cold help and command startup, warm p95, memory, hook overhead, forge calls and bytes, process launches and CI wall time. Apply the upstream [performance budgets](https://github.com/airstack/pr-skills/blob/13ab13e2c636c630a0f5d64bf97a2a56a9c24fab/docs/specs/2026-12-15-aos-architecture/spike.md#provisional-budgets). Flag regressions before promotion.
 
 Count required reads, agent-issued commands and output size on routine success and recovery. Target one foreground landing command per grant after binding and required reads. No second agent command for journaling, and no additional release guidance for a repository without that feature. Distinguish a scripted call count from measured model turns. Live harness testing and any consumer changes require separate approval.
+
+## Review counterexamples to retain
+
+- Exercise the same granular hook directly and through a workflow. Test conflicting argument edits, implicit preview with trace, nested SDK and script write attempts, disabled diagnostic history and the maximum accepted trace depth.
+- Simulate a lost response and a same-head retarget after preflight. Verify the actual destination before reporting success or advancing. Interrupt a CI wait before intent, resume the same live grant, then kill the command after intent. Count merge requests and supervisor actions separately.
+- Remove a required protocol page, change its content without changing the role version, and submit an obsolete completion directly. A failed optional contribution must never suppress the requirement.
+- Change a plugin on a PR branch, land its source, then activate the reviewed digest while an old invocation runs. Verify no restart, no mixed invocation and no execution of unapproved files. Test stale approval, missing cached bytes and a plugin importing an undeclared dependency.
+- Provide a disposable SDK fixture with fake services so a repository can test proposed commands without activating them. Measure whole-workflow agent cost including supervisor calls, rearming, recovery and child launches.

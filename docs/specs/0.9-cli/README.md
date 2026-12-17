@@ -57,3 +57,18 @@ v0.9 adds trusted local commands and command hooks. It keeps one shared watcher.
 This amends [the upstream architecture](https://github.com/airstack/pr-skills/tree/13ab13e2c636c630a0f5d64bf97a2a56a9c24fab/docs/specs/2026-12-15-aos-architecture) for the proposed port. It changes the installed runtime location, allows pinned repo extensions, and replaces blanket command collision rejection with reviewed precedence. Slot uniqueness, service ownership, fencing, disposable history, the existing [authority contracts](../../contracts.md) and the single-machine scope stand. Only the CLI composition changes. A trusted local extension does not acquire a domain slot by registering a command.
 
 We considered a flat command tree, a separate top-level group per plugin, and replacing whole providers for local changes. All three expose internal boundaries to skill authors. The chosen design pays one extra word for frequent review commands and keeps individual help pages short. We considered arbitrary middleware, priorities and conditional config. Ordered hooks plus ordinary code cover the examples with fewer interaction rules.
+
+## Decisions from the first design review
+
+The [first draft](https://github.com/airstack/pr-skills-0.9-spike/tree/48673ea/docs/specs/0.9-cli) was reviewed independently by Opus, Astra and Fable. The following choices are proposed for owner sign-off.
+
+| Question | Recommendation | Why |
+|---|---|---|
+| Can a hook run another command? | Yes for reads. Use an explicit workflow for additional writes. | A second uncertain write must never disappear into a warning. |
+| How does a local edit become active? | Approve one immutable extension digest independently from the writer pin. | Editing a message should not stop a fleet. |
+| Which command wins? | First configured compatible provider, with a reviewed collision list. Defer force flags. | Preserve explicit order and reveal new upstream conflicts before activation. |
+| How many manifest forms? | One explicit namespace map and Python wrappers for scripts. | Avoid duplicate registration and preview rules. |
+| What happens when CI is slow? | Bound the wait, check the journal and resume the same live grant before intent. | Harness deadlines must not produce duplicate writes or unnecessary reconciliations. |
+| Can a repo add mandatory reads with an after hook? | Bind required pages to reviewed policy. Hooks add optional guidance. | An unavailable hook must not remove a prerequisite. |
+
+No implementation or consumer migration is authorized by the status of this draft. Acceptance settles the design boundary. Runtime behavior still requires the [validation gates](validation.md).

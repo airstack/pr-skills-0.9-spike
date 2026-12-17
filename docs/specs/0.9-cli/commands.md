@@ -52,7 +52,7 @@ Act
 
 A typical sequence is `aos pr review plan`, `aos pr review attest`, `aos pr review verify`, `aos pr publish signoff`, then `aos pr landing enqueue`. The roles change along the way. No command implies permission for the next one. The landing group retains the explicit publication flag for a real merge. Queue-wide selection and incident handling take no implicit PR number.
 
-## Decisions after independent review
+## Grouping decisions
 
 Keep review and landing under PR. A reviewer can go straight to `aos pr review --help`. The PR help page shows one line per group. A separate landing root would make queue scope clearer but split one workflow across help pages. Show two sections in `aos pr landing --help` instead.
 
@@ -67,7 +67,7 @@ Keep board visible. It spans lanes and has its own public destination. Keep prot
 |---|---|
 | `aos watch` | Arm a bounded wait and ensure the watcher is running. |
 | `aos watch --scope pr/7` | Restrict the wait without competing with subcommand names. |
-| `aos watch next --timeout 0` | Check once and return an empty result if idle. |
+| `aos watch --timeout 0` | Check once and return an empty result if idle. |
 | `aos watch ack TOKEN` | Acknowledge only a delivery. |
 | `aos inbox ack MESSAGE` | Acknowledge private mail. |
 | `aos board orders`, `aos board read ORDER --ack` | List and consume verified lane orders. |
@@ -90,13 +90,13 @@ The last-mile port must still supply role loading, seat identity, assignment rou
 | landing | pr landing | One home for queue, grant, merge and reconciliation. |
 | issue | issue | An issue may have no PR. |
 | workspace, read-files | workspace, workspace read | Shared by issue and PR work. |
-| watch, wait, ack, status, watch-mode | watch, watch next, watch ack, watch status, watch mode | Bare watch waits. Make scope explicit with --scope. Preserve the distinct low-level wait contract for API callers. |
+| watch, wait, ack, status, watch-mode | watch, watch ack, watch status, watch mode | Bare watch waits. Make scope explicit with --scope. Retain the low-level empty response on timeout zero. Groups with default actions accept options only. |
 | inbox | inbox | Reading private mail and acknowledging a wake are separate. |
 | seat, handoff, thread | seat, seat handoff, seat done --check, pr landing guard | Replacing a receiver differs from retiring one. |
 | protocol | protocol | Restore role loading before expecting installed skills to use it. |
 | report, reports | pr report, seat report | Session reports and the installed operator report have different access rules. |
 | fleet, project | fleet, fleet status | Repository enrollment, upgrade and fleet summary. |
-| scheduler | fleet assignment, fleet sync, pr status | Keep reservation before dispatch. Preserve observation freshness and snapshot access. |
+| scheduler | fleet assignment, fleet sync, pr status | Keep reservation before dispatch. Preserve observation freshness and snapshot access. Keep reservation, dispatch and release under fleet assignment. |
 | board, decision, models | board, fleet decision, fleet models | Orders cross PRs. Rulings can concern issues. Model selection is per role and fleet. |
 | control, quiet, switch | fleet hold/release, watch quiet, watch overdue | Keep the independent safety check callable when the service is down. |
 | effect | fleet effect | Keep explicit recovery for manual writes. Provider-owned actions journal themselves. |
@@ -121,11 +121,17 @@ The last-mile port must still supply role loading, seat identity, assignment rou
 - A wake token, private message ID and board order ID each have one acknowledgment path. Show the exact next command in tool output.
 - Keep one canonical path per action. Use headings and examples to improve discovery without adding redundant paths.
 
+## Identity and output
+
+In a trusted checkout `aos` denotes the approved launcher. In an untrusted worktree use the approved external path from the dispatch. The installed launcher supplies the repository and reads the supervisor-issued `AOS_SEAT` and `AOS_EXECUTION` pair. Refuse an incomplete or mismatched binding. Only an unbound caller can request `--operator`. Explicit `--repo-root` and `--as SEAT EXECUTION` belong to development and verified launcher use.
+
+Use concise text by default on new human-facing routes. Global `--json` requests one structured document. Keep existing machine contracts on supported legacy routes, including JSON defaults and strict line formats. A global option precedes the command. Reject a misplaced option before invoking any hook or handler. Do not guess from a terminal or pipe.
+
 ## Administration
 
-- `aos setup init` initializes an installation. `setup version` shows component versions. `setup verify` checks installed bytes. `setup check` validates configuration and registration. `setup doctor` diagnoses the environment and suggests a repair.
-- `aos setup plugins`, `setup conflicts` and `setup explain pr.landing.run` show registration order, effective source, alternatives, hooks, write declaration and preview support without importing repository code.
-- `aos setup update` stages a compatible distribution. `--runtime` and `--skills` select a component. A partial update still validates the pair. `machine` owns host identity. `fleet` owns repository enrollment. `service watcher status` works without starting the watcher.
+- `aos setup init` initializes an installation. `setup version` shows component versions. `setup check` validates configuration and registration. `setup doctor` adds installed byte checks, diagnoses the environment and suggests a repair.
+- `aos setup explain` lists providers and conflicts. `aos setup explain pr.landing.run` shows registration order, effective source, alternatives, hook order, declared public child steps, result codes, write declaration and preview support without importing repository code.
+- `aos setup update` stages a compatible distribution. `aos --operator setup activate DIGEST` approves a local extension change without updating upstream software. `machine` owns host identity. `fleet` owns repository enrollment. `service watcher status` works without starting the watcher.
 - `aos --help-all` includes `api list|schema|call|serve`, adapter routes and the applicable offline tools. `api` deals with typed operations. It does not manage plugins.
 - Root help adds a Repository section for new roots. Shared help pages identify contributed leaves. Use short summaries and one real example per leaf. Help and explanation are read-only, work before binding and never invoke hooks.
 
