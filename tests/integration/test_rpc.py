@@ -18,7 +18,15 @@ class Pipe(unittest.TestCase):
         (root / name).mkdir(mode=0o700)
         self.addCleanup(shutil.rmtree, root / name)
         with tempfile.TemporaryDirectory() as cwd:
-            args = [sys.executable, "-I", "-m", "aos", "--workspace", name]
+            args = [
+                sys.executable,
+                "-I",
+                "-m",
+                "aos",
+                "--raw-json",
+                "--workspace",
+                name,
+            ]
 
             def run(*command, rows=()):
                 out = subprocess.run(

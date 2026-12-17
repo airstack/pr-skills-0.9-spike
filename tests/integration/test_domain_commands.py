@@ -22,7 +22,7 @@ class DomainCommands(unittest.TestCase):
         source = patch("aos.cli.__file__", str(root / "aos" / "cli.py"))
         source.start()
         self.addCleanup(source.stop)
-        self.runner = CliRunner()
+        self.runner = CliRunner(env={"AOS_RAW_JSON": "1"})
 
     def execute(self, args, stdin=None):
         result = self.runner.invoke(cli, args.split(), input=stdin)

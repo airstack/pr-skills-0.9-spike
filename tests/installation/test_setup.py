@@ -41,7 +41,7 @@ class Setup(unittest.TestCase):
         self.skill = ".agents/skills/pr-merger/SKILL.md"
 
     def invoke(self, *args):
-        result = CliRunner().invoke(
+        result = CliRunner(env={"AOS_RAW_JSON": "1"}).invoke(
             cli,
             ["--repo-root", str(self.repo), "--operator", *map(str, args)],
             catch_exceptions=False,
@@ -52,7 +52,9 @@ class Setup(unittest.TestCase):
     def installed(self, *args):
         return json.loads(
             subprocess.check_output(
-                [self.launcher, "--operator", "setup", *args], cwd=self.repo, text=True
+                [self.launcher, "--raw-json", "--operator", "setup", *args],
+                cwd=self.repo,
+                text=True,
             )
         )
 

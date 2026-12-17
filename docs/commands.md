@@ -3,9 +3,11 @@
 Run `aos GROUP COMMAND --help` to see the arguments, flags and an
 example. Global options go before the group. In an enrolled checkout
 supply `--repo-root .` and either `--as SEAT EXECUTION` or `--operator`.
-Use `--workspace NAME` for an isolated offline example. The command
-returns the operation result as JSON. Check its exit code and `code`
-before acting on `data`.
+Use `--workspace NAME` for an isolated offline example. Commands print readable text by default, including when piped. Use
+`aos --json setup check` for the result envelope and inspect its exit code,
+`code` and `data`. Existing scripts that parse the original payload can use
+`--raw-json` or set `AOS_RAW_JSON=1` for that process. API commands keep
+their machine formats. Trace steps go to stderr in text mode.
 
 | Group | Commands | Purpose |
 | --- | --- | --- |

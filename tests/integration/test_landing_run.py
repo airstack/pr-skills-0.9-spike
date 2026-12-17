@@ -29,7 +29,9 @@ class LandingRun(PublicationFixture):
                 generation,
                 *options,
             ]
-            reply = CliRunner().invoke(cli, args, catch_exceptions=False)
+            reply = CliRunner(env={"AOS_RAW_JSON": "1"}).invoke(
+                cli, args, catch_exceptions=False
+            )
         self.assertEqual(reply.exit_code, code, reply.output)
         return json.loads(reply.output)
 

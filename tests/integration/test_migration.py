@@ -373,7 +373,7 @@ class Migration(unittest.TestCase):
             "--receivers-stopped",
             "--confirm-cutover",
         )
-        runner = CliRunner()
+        runner = CliRunner(env={"AOS_RAW_JSON": "1"})
 
         def invoke(op, *args, operator=True, plan=b"", cwd=primary):
             role = ["--operator"] if operator else ["--as", "lead", "e-lead"]

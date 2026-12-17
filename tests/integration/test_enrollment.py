@@ -47,7 +47,7 @@ class Enrollment(unittest.TestCase):
                 ["git", *args], cwd=self.primary, check=True, capture_output=True
             )
         self.enterContext(patch("aos.cli.lookup", return_value="R_123"))
-        self.runner = CliRunner()
+        self.runner = CliRunner(env={"AOS_RAW_JSON": "1"})
         self.run_cli("host", "enroll")
 
     def run_cli(self, *args):

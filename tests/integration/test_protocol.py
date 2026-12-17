@@ -65,7 +65,9 @@ class Protocol(PublicationFixture):
             patch("aos.cli.lookup", return_value="node"),
             patch("aos.plugins.landing.commands.merge.GitHub", return_value=self.forge),
         ):
-            reply = CliRunner().invoke(cli, args, catch_exceptions=False)
+            reply = CliRunner(env={"AOS_RAW_JSON": "1"}).invoke(
+                cli, args, catch_exceptions=False
+            )
         self.assertEqual(reply.exit_code, code, reply.output)
         return json.loads(reply.output)
 
@@ -127,7 +129,7 @@ class Protocol(PublicationFixture):
 
         new_repo = self.home / "preview.git"
         subprocess.run(["git", "init", "--bare", "-q", new_repo], check=True)
-        result = CliRunner().invoke(
+        result = CliRunner(env={"AOS_RAW_JSON": "1"}).invoke(
             cli,
             [
                 "--repo-root",

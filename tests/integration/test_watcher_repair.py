@@ -28,7 +28,7 @@ class WatchRepair(unittest.TestCase):
             )
 
         def invoke(*args):
-            return CliRunner().invoke(
+            return CliRunner(env={"AOS_RAW_JSON": "1"}).invoke(
                 cli, ["--operator", *args], catch_exceptions=False
             )
 

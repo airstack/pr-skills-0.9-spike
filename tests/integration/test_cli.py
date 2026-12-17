@@ -12,6 +12,39 @@ from tests.fixtures import SAMPLE
 
 
 class CLI(unittest.TestCase):
+    def test_setup_formats_and_exit_codes(self):
+        run = CliRunner(env={"AOS_RAW_JSON": None})
+        args = ["--workspace", "absentforoutput", "setup", "check"]
+        text = run.invoke(cli, args)
+        self.assertEqual(text.exit_code, 1, text.output)
+        self.assertTrue(text.stdout.startswith("Setup not ready"), text.output)
+        self.assertIn("Problem: runtime.invalid_policy", text.stdout)
+        for flag in ("--json", "--raw-json"):
+            result = run.invoke(cli, [flag, *args])
+            self.assertEqual(result.exit_code, text.exit_code)
+            payload = json.loads(result.stdout)
+            if flag == "--json":
+                self.assertEqual(payload["route"], "setup.check")
+                payload = payload["data"]
+            self.assertFalse(payload["ready"])
+        explain = run.invoke(cli, ["setup", "explain", "pr.landing.run"])
+        self.assertIn("pr landing run  (write, preview)", explain.stdout)
+        self.assertIn("children: pr.landing.merge", explain.stdout)
+
+    def test_trace_and_preview_streams(self):
+        run = CliRunner(env={"AOS_RAW_JSON": None})
+        args = ["--dry-run", "fleet", "hold", "maintenance"]
+        preview = run.invoke(cli, args)
+        self.assertEqual(preview.exit_code, 0, preview.output)
+        self.assertIn("Dry run", preview.stdout)
+        self.assertIn("handler  skipped", preview.stderr)
+        structured = run.invoke(cli, ["--json", *args])
+        self.assertEqual(json.loads(structured.stdout)["execution"], "skipped")
+        self.assertFalse(structured.stderr)
+        traced = run.invoke(cli, ["--trace", "setup", "explain", "pr.landing.run"])
+        self.assertIn("pr landing run", traced.stdout)
+        self.assertIn("handler  execute", traced.stderr)
+
     def test_every_help_is_available_without_state(self):
         def paths(group, prefix=()):
             for name, command in group.commands.items():
@@ -29,7 +62,9 @@ class CLI(unittest.TestCase):
                     self.assertNotIn("aos pr pr ", result.output)
 
     def test_profile_pairs_calls_and_keeps_lock_samples_separate(self):
-        result = CliRunner().invoke(cli, ["inspect", "--profile", str(SAMPLE)])
+        result = CliRunner().invoke(
+            cli, ["--raw-json", "inspect", "--profile", str(SAMPLE)]
+        )
         self.assertEqual(result.exit_code, 0, result.output)
         profile = json.loads(result.output)["profile"]
         self.assertEqual(profile["exits"], {"0": 3, "1": 1})

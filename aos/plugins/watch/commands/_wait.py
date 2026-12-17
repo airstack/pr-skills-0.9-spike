@@ -40,4 +40,7 @@ def run(workspace, scope, timeout, *, background):
             err=True,
         )
     arming(workspace)
-    return client.background_wait(*args)
+    opts = click.get_current_context().find_root().params
+    return client.background_wait(
+        *args, text=not (opts.get("json_output") or opts.get("raw_json"))
+    )

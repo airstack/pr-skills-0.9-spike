@@ -144,7 +144,7 @@ def prepared_files(root, pin):
 def probe(root, *args):
     try:
         result = subprocess.run(
-            [root / "bin/python", "-I", "-B", "-m", "aos", *args],
+            [root / "bin/python", "-I", "-B", "-m", "aos", "--raw-json", *args],
             capture_output=True,
             timeout=10,
             check=True,

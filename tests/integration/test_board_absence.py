@@ -206,7 +206,7 @@ class Absence(unittest.TestCase):
             verify_repository=lambda repo: self.assertEqual(repo, self.forge.repo),
             authority=lambda **kw: nullcontext(self.operator),
         )
-        run = CliRunner()
+        run = CliRunner(env={"AOS_RAW_JSON": "1"})
         pending = run.invoke(board, ["pending"], obj=workspace)
         self.assertEqual(pending.exit_code, 0, pending.output)
         entry = json.loads(pending.output)["data"]["entries"][0]

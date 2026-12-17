@@ -113,6 +113,7 @@ class Trial:
         self.backup = root / "backup"
         self.authority = self.primary / ".git/aos"
         self.env = {
+            "AOS_RAW_JSON": "1",
             "HOME": str(root),
             "PATH": f"{root}:{Path(sys.executable).parent}:/usr/bin:/bin",
             "GIT_CONFIG_NOSYSTEM": "1",

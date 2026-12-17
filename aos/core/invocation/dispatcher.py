@@ -270,7 +270,32 @@ def dispatch(ctx):
             result["exit"],
             (time_ns() - started) // 1000,
         )
-    if (
+    if not opts["json_output"] and not opts["raw_json"] and not path.startswith("api."):
+        from ..output import render
+
+        if preview:
+            click.echo(f"Dry run · {path} ({result['execution']})")
+        if preview and result["execution"] in {"skipped", "deferred"}:
+            click.echo("No writes performed.")
+        elif (
+            result["code"] in {"completed", "failed"} or path == "setup.check"
+        ) and result["data"] is not None:
+            if isinstance(result["data"], dict) and result["data"].keys() == {"output"}:
+                click.echo(result["data"]["output"])
+            else:
+                click.echo(render(path, plain(result["data"])))
+        else:
+            click.echo(render(path, plain(result)))
+        for follow in result.get("followups", []):
+            click.echo("Follow-up: " + render(path, plain(follow)))
+        for note in session.notes:
+            click.echo(f"[{note['source']}] {note['text']}")
+        for step in session.events:
+            click.echo(
+                f"{step['route']}  {step['phase']}  {step['action']}  {step.get('reason', '')}".rstrip(),
+                err=True,
+            )
+    elif (
         opts["json_output"]
         or preview
         or repo_command

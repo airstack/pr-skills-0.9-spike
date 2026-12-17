@@ -20,6 +20,7 @@ class Distribution(unittest.TestCase):
         cache = base / "private"
         script = Path(__file__).resolve().parents[2] / "scripts/package.py"
         env = {
+            "AOS_RAW_JSON": "1",
             "LANG": "C.UTF-8",
             "GIT_CONFIG_GLOBAL": os.devnull,
             "PATH": str(base) + os.pathsep + os.environ["PATH"],

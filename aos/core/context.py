@@ -16,7 +16,18 @@ from .store import Store
 
 
 def emit(value):
-    click.echo(msgspec.json.encode(value).decode())
+    from .invocation import active
+
+    ctx = click.get_current_context(silent=True)
+    params = ctx.find_root().params if ctx else {}
+    route = getattr(ctx.command, "aos_path", "") if ctx else ""
+    payload = msgspec.json.encode(value)
+    if params.get("raw_json", True) or active.get() or route.startswith("api."):
+        click.echo(payload.decode())
+    else:
+        from .output import render
+
+        click.echo(render(route, msgspec.json.decode(payload)))
 
 
 @dataclass(frozen=True)
