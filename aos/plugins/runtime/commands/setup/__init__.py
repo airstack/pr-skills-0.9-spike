@@ -2,20 +2,21 @@ import click
 
 from .activate import activate
 from .check import check
+from .doctor import doctor
 from .explain import explain
+from .init import init
+from .update import update
+from .version import version
 
 
 @click.group()
 def setup():
-    """Check installed capabilities and machine inventory without running setup.
+    """Install, inspect and update AOS and approved repository plugins.
 
     Example
       aos setup check --role director
     """
 
 
-setup.add_command(check)
-
-
-setup.add_command(activate)
-setup.add_command(explain)
+for command in (activate, check, doctor, explain, init, update, version):
+    setup.add_command(command)
