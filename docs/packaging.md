@@ -97,6 +97,15 @@ managed file or a collision with an unmanaged file requires inspection.
 An unreadable fleet database, outstanding work or a stopped watcher does
 not prevent an update.
 
+If a candidate changes the contract of a hooked command, the active
+extension may fail the catalog check even when the change adds an optional
+flag. Review the change with `setup explain`. To proceed, save the plugin
+list, remove the affected entries from `pr-skills.json`, then run
+`setup check` and `setup activate DIGEST` with the current runtime.
+Update, restore the list, adapt the hooks and repeat the check and activation
+with the new runtime. During this interval the removed hooks do not run.
+Coordinate any work that relies on them before changing the list.
+
 The updater keeps verified snapshots and a journal under
 `<git-common-dir>/aos-install/`. Place the checkout and Git directory on
 the same local filesystem. Files are replaced individually. The final
@@ -113,7 +122,10 @@ there is no previous release, so repeat `setup init` with the original
 package from the development CLI. Recovery refuses to overwrite an unrelated
 edit. It never restores fleet data. Keep the old runtime cache and private
 snapshots available for rollback. The spike has no automatic pruning for
-these copies.
+these copies. If rollback itself stops, repeat the rollback preview and
+approve its new digest. It resumes toward the original rollback target.
+While the journal is pending, required page checks suspend merger renewals
+and new merge attempts. Recording an already observed outcome remains available.
 
 ## Change writers on an enrolled store
 

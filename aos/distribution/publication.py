@@ -97,7 +97,13 @@ def _plan(root, home, source, action):
         journal = json.loads(pending[0])
         prior = _restore(home, journal["before"])
         candidate = _restore(home, journal["after"])
-        if action == "rollback":
+        if journal.get("action") == "rollback":
+            require(
+                action == "rollback",
+                "repeat setup update --rollback to finish recovery",
+            )
+            before, after = prior, candidate
+        elif action == "rollback":
             require(
                 prior is not None,
                 "interrupted init, repeat setup init with the original candidate",
@@ -136,7 +142,11 @@ def _plan(root, home, source, action):
                 "a paired installation requires its matching skills",
             )
     changes = _changes(root, before, after, interrupted=bool(pending))
-    transition = {"before": before.id if before else None, "after": after.id}
+    transition = {
+        "action": action,
+        "before": before.id if before else None,
+        "after": after.id,
+    }
     report = {
         "action": action,
         "applied": False,
@@ -185,12 +195,12 @@ def install(root, common, source, action, apply=None):
         require(prepare(home / after.id) == after.runtime, "prepared runtime mismatch")
         check_routes(root, after.runtime)
         if changes or report["interrupted"]:
-            if not report["interrupted"]:
-                _write(
-                    tmp / "journal",
-                    home / "pending",
-                    (json.dumps(transition).encode(), False),
-                )
+            # Persist a change of direction before undoing a partial update.
+            _write(
+                tmp / "journal",
+                home / "pending",
+                (json.dumps(transition).encode(), False),
+            )
             _publish(root, tmp, changes)
             require(
                 release(root).id == after.id,

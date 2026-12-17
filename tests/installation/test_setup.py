@@ -108,7 +108,13 @@ class Setup(unittest.TestCase):
         self.assertEqual(broken.read_bytes(), b"unavailable")
         self.assertEqual(len(list(self.cache.iterdir())), 2)
 
+    def test_interrupted_rollback_resumes_in_the_same_direction(self):
+        self.interrupt(rollback=True)
+
     def test_interrupted_switch_can_recover_without_candidate(self):
+        self.interrupt(rollback=False)
+
+    def interrupt(self, rollback):
         # The test above exercises real preparation. Here inject a power loss
         # after some tracked files changed but before publishing the selector.
         self.pair("v0.9.0")
@@ -128,6 +134,8 @@ class Setup(unittest.TestCase):
         apply("init", "--from", self.candidate)
         self.pair("v0.9.1")
         self.change_build()
+        if rollback:
+            apply("update", "--from", self.candidate)
         save = publication._write
 
         def fail(temp, target, file):
@@ -139,8 +147,12 @@ class Setup(unittest.TestCase):
             patch.object(publication, "_write", side_effect=fail),
             self.assertRaisesRegex(OSError, "interrupted"),
         ):
-            apply("update", "--from", self.candidate)
-        self.assertEqual((self.repo / PIN).read_text().strip(), self.pin)
+            if rollback:
+                apply("update", "--rollback")
+            else:
+                apply("update", "--from", self.candidate)
+        if not rollback:
+            self.assertEqual((self.repo / PIN).read_text().strip(), self.pin)
         shutil.rmtree(self.candidate)
         apply("update", "--rollback")
         self.assertEqual(release(self.repo).tag, "v0.9.0")
