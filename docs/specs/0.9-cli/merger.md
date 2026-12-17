@@ -66,7 +66,7 @@ Store the expected destination in the intent. Verify the observed repository, ba
 
 Keep issue links separate from issue closure. Report actual issue states. Do not infer failure solely because an integration-branch merge leaves an issue open.
 
-A configured release workflow may summarize pending version intents on request. Version changes, release PRs and tags each need separate authority. Select the release branch from release policy. A merger grant never implies permission to release. Repositories without version workflows incur no release-specific reads.
+A configured release workflow may summarize pending version intents or act automatically under repository release policy. Version changes, release PRs and tags each need release authority. Select the release branch from release policy. A merger grant never implies permission to release. Repositories without version workflows incur no release-specific reads.
 
 ## Decisions for a later iteration
 
@@ -110,7 +110,31 @@ def after(ctx, result):
         ctx.suggest("aos airship version bump --help")
 ```
 
-Declare status as a safe read. Declare bump as a write with separate release authorization. A Python command can call an existing script through the SDK runner. Do not run the bump from this hook. A repo without this package sees no version instructions.
+Declare status as a safe read. Declare bump as a write with separate release authorization. A Python command can call an existing script through the SDK runner. This example chooses to give guidance only. A repo without this package sees no version instructions.
+
+### Alternative repo policy — bump automatically
+
+A repository may instead register this writing after hook. Its policy authorizes a bump for a verified release merge. The release command checks the target and release grant itself. The example uses the merge commit as the stable subject of this bump, independent of the triggering CLI invocation.
+
+```python
+@after_hook(write=True)
+def after(ctx, result):
+    if result.code != "merged_pending_reconciliation":
+        return
+    if result.data.target != "release":
+        return
+    return ctx.run("airship.version.bump", merge=result.data.merge_sha)
+```
+
+The dispatcher reports the child even if the hook raises after the call. The child deduplicates by repository, merge SHA and bump action. A dry run skips this hook and records its name. A real failure might produce this output.
+
+```text
+MERGED  PR 123 -> release  commit 83fa21ae1685f08196034d715201d6bb2db939ba
+UNKNOWN  Version PR creation lost its reply. Do not repeat either write.
+Next  Release owner runs aos airship version status --merge 83fa21ae1685f08196034d715201d6bb2db939ba
+```
+
+The supervisor still handles the verified landing receipt. The version command checks the destination for the original bump before offering a retry. For a repo that needs every release processed even after a hard shutdown, make the release work durable and let the hook attempt it immediately.
 
 ## Sample traces
 

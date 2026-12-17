@@ -28,10 +28,20 @@ sequenceDiagram
 ```
 
 1. Resolve the canonical name and approved provider. Parse once, apply defaults and record which values the caller supplied. Determine preview mode before loading any handler or hook. Explicit `--dry-run` always wins, including with `--publish`. For landing, omitted publication consent enters the same preview path, even with `--trace`. Establish caller identity and scope before any extension. Public help has no hooks. Refuse malformed or unauthorized invocations before calling repo code.
-2. Before hooks run sequentially. The last permitted edit wins. Trace each contributor. Both phases are read-only with respect to external effects and state. Propagate that restriction through every child, SDK call and script. Reject write-capable hooks at registration. An exception, timeout or refusal stops the handler and remaining hooks. No successful skip. Allow only local preparation, safe reads, context edits and refusals before dispatch. Defer writes to an authorized handler.
+2. Before hooks run sequentially. The last permitted edit wins. Trace each contributor. Both phases can run commands, scripts and typed operations, including writes. A before hook may refuse, but cannot silently replace the handler. On a refusal, exception or timeout before dispatch, stop and report any work already done.
 3. Revalidate the full effective input including collection members, validate environment edits and freeze a deep snapshot. The authority checks current permissions and affected revisions again at the write boundary. No external code or I/O under the state lock.
-4. Run the selected handler. Its result records actual effects even after partial failure. After hooks run in order on executed results, including returned handler errors and replays. On preview of a write, show the deferred hook by its registered name. After hooks cannot change the outcome, permissions or prior output. Failures add warnings and a recovery path. A crash may skip them entirely. Required work belongs in the committed change.
+4. Run the selected handler. Its result records actual effects even after partial failure. After hooks receive the handler result, including returned errors. Run them in order under the same execution rules. Keep the original result and report each follow-up separately. A crash may skip a hook entirely.
 5. Render once. Preserve structured output and exit codes. A committed merge followed by a failed version check must never look like a failed merge. A lost result after a possible external effect needs reconciliation.
+
+## Hooks can do work
+
+A hook has the same execution tools as a command. Prefer a named child command for work worth retrying, testing or invoking independently. Inline code is also supported. A hook may decide whether to act based on the actual result. For example, a repository can authorize a version bump for a verified release merge. A hook registration by itself does not authorize a release.
+
+- Allow the caller’s existing permissions and any explicit repository grant for the follow-up. Check that authority at the child operation. A landing grant alone cannot publish a release. Never infer authority from an argument edit, a previous success or `--force`.
+- Declare effects on hooks just as on handlers. Show the effective write behavior, including attached hooks, in `setup explain`. Preserve a read-only command’s promise. A read-only invocation cannot acquire side effects through a hook. In a writing workflow hooks may contribute additional writes within the approved scope. Preview mode always propagates.
+- Give each distinct write its own stable retry identity and recorded outcome. Prefer the child operation’s existing journal. For a direct external script, use the SDK effect runner and provide destination evidence for reconciliation. The runner cannot guarantee exactly-once delivery to an external system.
+- On replay, regenerate read-only guidance. Do not automatically rerun writing hooks on a replayed result. Check existing receipts before a resumed before hook repeats work. Retry an absent follow-up independently. If a request may have arrived, reconcile that action first. When a follow-up must survive a crash between the handler and the hook, record a durable obligation with its cause.
+- A failed informational read can produce a warning. A refused write, failed write or unknown outcome gets its own visible result and recovery command. Stop dependent work. For new commands return the failure exit for the overall invocation, preserving the handler’s code and receipt. Uncertainty takes priority. Never advise repeating a completed parent to repair a child.
 
 ## Invocation context
 
@@ -67,6 +77,7 @@ Exit status alone never authorizes a retry. The code, effect state and retry rul
 | `preview` | 0 | never | Caller reviews gaps. No work completed. |
 | `pending` before a merge intent | 0 | safe | Current merger resumes the printed command while its grant remains valid. |
 | `merged_pending_reconciliation` | 0 | never | Supervisor checks the batch with `aos pr landing ready`. |
+| `hook_write_unknown` after a verified merge | 2 | after-reconcile | Release owner inspects the bump at the recorded merge SHA. Never repeat the merge. |
 | `held` | 1 | never | Supervisor inspects the named hold. |
 | `usage_error` | 2 | safe | Caller corrects arguments using the indicated help page. |
 | `unavailable` before any write | 2 | safe | Caller retries after restoring access. |
@@ -85,7 +96,7 @@ Trace is a bounded in-memory invocation tree even with history disabled. Include
 | `write=True, dry_run=True` | Execute if authorized | Invoke its preview path only |
 | Missing declaration | Reject bundled build, treat repo code as writing | Skip without importing the unknown handler |
 
-Every bundled route declares its behavior. Both hook phases must declare `write=False`. The dispatcher supports `--dry-run` for every command, implies trace and applies the decision before invoking each component. If a required before hook cannot be evaluated, defer its handler. Defer after hooks for skipped or simulated handlers. A real read can still receive its read-only after hook.
+Every bundled route declares its behavior. Apply the same table to both hook phases. The dispatcher supports `--dry-run` for every command, implies trace and applies the decision before invoking each component. If a required before hook cannot be evaluated, defer its handler. Defer after hooks if the handler was skipped. For simulated results, pass the planned result to preview-aware hooks only. Show the other hooks as deferred. Never turn a planned result into evidence of a real write.
 
 `--trace` alone runs normally, including authorized writes. `--verbose` changes command detail only. Dry-run state is immutable through nested commands, SDK operations and adapters. Use read-only views with no initialization or read receipts. Never commit state, write diagnostic history, acquire operational grants, start services, emit external mutations, acknowledge work or run an unapproved script. Safe remote reads may incur network time and rate limits. If a read needs setup, report the gap. No automatic install, credential refresh or cache preparation. Simulate explicit steps in memory without predicting CI, permission or future IDs.
 

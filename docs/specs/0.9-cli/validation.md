@@ -21,7 +21,7 @@ These are acceptance requirements, not results. Keep implementation in the spike
 | Integration, landing | Default branch named development, non-default authorized target, disallowed target, same-SHA retarget, ordinary tip movement, gate failure, comment objection, hold during checks, expired lease, interrupted publication, successful merge plus failed report and duplicate retry. Zero extra merges. Only the supervisor advances. |
 | Integration, guidance | With, without and after removal of the repo plugin, prove zero irrelevant version reads, correct instructions, no implicit bump and fresh guidance after compaction. A changed required protocol contribution invalidates completion. |
 | Installation | Verify explicit order, unlisted plugin ignored, stale checkout isolation, broken plugin recovery, changed winner, accepted and rejected upgrades, protected routes and power loss at activation. Reuse approved cached code under a clean environment. |
-| Compatibility | Run installed calls with previous skill arguments and parsers. Check refusal before incompatible writes. Preserve CLI streams, retry identity, watcher and SDK contracts. Verify writer pin and stopped-fleet migration. |
+| Compatibility | Run installed calls with previous skill arguments and parsers. Check refusal before incompatible writes. Preserve CLI streams, retry identity, watcher and SDK contracts. Verify compatible builds can overlap and test stopped-fleet migration separately. |
 
 Use the existing unit, integration and installation suites. Keep common checks table-driven. Use fake clocks, simulated GitHub responses and disposable checkouts. Keep expensive release rehearsals separate from the default suite.
 
@@ -38,3 +38,7 @@ Count required reads, agent-issued commands and output size on routine success a
 - Remove a required protocol page, change its content without changing the role version, and submit an obsolete completion directly. A failed optional contribution must never suppress the requirement.
 - Change a plugin on a PR branch, land its source, then activate the reviewed digest while an old invocation runs. Verify no restart, no mixed invocation and no execution of unapproved files. Test stale approval, missing cached bytes and a plugin importing an undeclared dependency.
 - Provide a disposable SDK fixture with fake services so a repository can test proposed commands without activating them. Measure whole-workflow agent cost including supervisor calls, rearming, recovery and child launches.
+
+- Run writing before and after hooks, including a failed parent after successful preparation, and a verified merge followed by a lost bump reply. Verify separate receipts, child-only recovery, no duplicate release and no writes on preview.
+- Install with live grants, unread mail, a stopped watcher, stale markers and unavailable state. Start a new compatible call while an older call finishes. Verify no mandatory pause or first-use pin refusal. Confirm a conversion requires its own explicit step.
+- Exercise stale-record repair with a warning, scoped force, changed revision and forced preview. Confirm force cannot pass through to a child, clear a real hold or turn an uncertain merge into a retry.

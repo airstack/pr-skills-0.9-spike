@@ -88,21 +88,40 @@ flowchart LR
     D -->|Missing or changed| C
     D -->|Matches| E[Prepare and verify matched pair]
     B -->|Clean| E
-    E --> F[Verify paused writer transition]
-    F --> G[Activate approved installation]
+    E --> F[Show migration guidance and warnings]
+    F --> G[Select verified installation]
 ```
 
 1. Resolve the complete candidate from one release tag. Track component digests separately. Defer independent runtime and skill updates. Before changing files show each competing route, ordered providers, effective winner and suggested remount.
 2. Use reviewed configuration for consent. For example, a top-level `"replace": {"pr.landing.run": ["airstack/custom", "aos/landing"]}` in `pr-skills.json` acknowledges exactly that ordered set. The first listed implementation wins. A new competitor, changed order or incompatible contract blocks activation. A changed source digest still needs approval. Never silently mask a changed contract. Defer `--force` and automatic acceptance caching. The v0.9 target includes reviewed compatible replacements. An incremental build that lacks this check must refuse activation and suggest a remount.
-3. Stage, verify and prepare a complete matched pair. If the writer pin changes, print the exact [paused upgrade procedure](../../packaging.md#change-writers-on-an-enrolled-store) before activation. Finish all required steps or keep the previous runnable pair. Make interrupted publication recoverable. Never restore old state over later writes.
-4. Keep setup recovery independent of custom code, including all diagnosis and rollback instructions. Verify the old and new indexes against their respective runtime digests. Do not activate a distribution with incompatible installed skill paths, required hooks or CLI contracts.
+3. Stage, verify and prepare the matched pair. Present the relevant changelog and migration steps, including any recommendation to pause. The director decides whether to pause and when to resume. Keep the previous runnable pair recoverable if publication is interrupted. Never restore old state over later writes.
+4. Verify required routes, contracts and package integrity before switching. These are properties of the candidate files. Setup and recovery must work without loading custom code or reading a healthy fleet database.
+
+### Updates and live state
+
+`aos setup update` updates installed code. It must work with an active, paused, unenrolled, unavailable or stale fleet. Never require a pause record, an empty queue, zero leases, acknowledged mail or a healthy watcher to install. A changed artifact digest alone is not a data migration. Do not make the same checks a hidden prerequisite for first use.
+
+- A compatible bump atomically selects a verified bundle for new calls. An invocation keeps the bundle it started with. Check support for the active state format and operation contract independently of build identity. Compatible builds may overlap. Keep digests for integrity and diagnostics. This replaces the [current spike’s exact writer-pin upgrade rule](../../packaging.md#change-writers-on-an-enrolled-store).
+- If a release needs a data conversion, show the guide, known risks and exact next command. Keep conversion explicit and separate from installation. Provide read-only inspection, export and recovery even when ordinary writes cannot interpret the format. Do not silently convert, discard pending work, or interpret an unknown schema with `--force`.
+- Treat possible stale state as evidence to investigate. Re-read authoritative inputs when inexpensive. A stale summary, old seat marker or unavailable observation alone should not freeze unrelated work. Surface the affected resource, evidence age, consequence and next action. Keep checks local to the operation concerned.
+
+### Warnings and overrides
+
+| Condition | Default | Recovery |
+|---|---|---|
+| Active fleet during update, missing status or stale advisory cache | Explain relevant risk and continue | Director may pause using the release guide. No force needed. |
+| A specific repair would supersede a possibly live local record | Show the affected record, uncertainty and proposed change | Offer the exact scoped `--force` command to an authorized caller after inspection. |
+| A prior external request may have succeeded | Preserve its receipt or unknown state | Verify the destination. A forced local repair cannot prove absence or resend automatically. |
+| Invalid package, missing authorization, explicit hold or changed reviewed target | Refuse the affected action with evidence | Name the repair, authorized release or new review needed. |
+
+Use `--force` as a general recovery convention for overridable checks. Apply it only to the named action and affected resource, recheck the observed revision, record the override and preserve unresolved obligations. Never propagate it to child commands. Support `--dry-run --force` to preview the difference. No global disable switch, manual SQL edits or patched policy files should be needed to recover stale bookkeeping. Keep the separate reviewed command replacement rule for installation collisions.
 
 ### Change a repository plugin without stopping the fleet
 
-Separate two identities. The **writer pin** covers only trusted runtime and bundled authority code, including provider selection. A repository cannot supply a domain rule or service owner. An **extension digest** covers the ordered repo configuration, manifests, source, approved script bytes and resolved index against that runtime. Command hooks provide convenience. A mandatory gate or control belongs to the authority.
+Separate two identities. The **runtime digest** identifies approved runtime bytes and bundled providers. State compatibility depends on the declared contract. A repository cannot supply a domain rule or service owner. An **extension digest** covers the ordered repo configuration, manifests, source, approved script bytes and resolved index against that runtime. Command hooks provide convenience. A mandatory gate or control belongs to the authority.
 
 - An unbound local operator reviews the source and candidate digest with `aos setup check`. Use `aos --operator setup activate DIGEST` to recheck the exact candidate, prepare it in private storage and atomically select it. Recheck the previous selection under the activation lock. Refuse stale approval, changed inputs or a broken candidate. Repeat the procedure on a previous approved set for rollback.
 - Store immutable prepared copies outside the worktrees. One pointer in the Git common directory selects the approved copy for every linked checkout. Snapshot it once per top-level invocation. Nested calls use the same copy. Let existing calls finish before reclaiming old copies. No fleet pause for extension-only changes. A newly required protocol digest must still pass at the next protected action.
 - A PR editing plugin files or configuration cannot activate itself. Continue with the approved copy when tracked sources differ. Expose drift in `setup check` and show both digests. Missing or damaged approved files block affected invocations. Never fall back to unapproved files. Test candidate hooks in an isolated offline fixture before approval.
-- Use a verified launcher from the approved distribution when operating on an untrusted checkout. The supervising harness supplies that executable and the target worktree separately. A tracked shim cannot establish trust in its own bytes. Check repository, worktree, current execution and writer pin before acting. No imports via the target working directory or user Python path. A stale runtime can inspect versions and retry through the approved launcher targeting the same worktree.
+- Use a verified launcher from the approved distribution when operating on an untrusted checkout. The supervising harness supplies that executable and the target worktree separately. A tracked shim cannot establish trust in its own bytes. Check repository, worktree, current execution and supported contract before acting. No imports via the target working directory or user Python path. A stale runtime can inspect versions and retry through the approved launcher targeting the same worktree.
 - This protects against mistakes on one trusted host. A malicious program running as the same OS account can modify files or make independent calls. Digest checks do not provide isolation from that program.

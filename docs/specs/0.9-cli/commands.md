@@ -131,7 +131,7 @@ Use concise text by default on new human-facing routes. Global `--json` requests
 
 - `aos setup init` initializes an installation. `setup version` shows component versions. `setup check` validates configuration and registration. `setup doctor` adds installed byte checks, diagnoses the environment and suggests a repair.
 - `aos setup explain` lists providers and conflicts. `aos setup explain pr.landing.run` shows registration order, effective source, alternatives, hook order, declared public child steps, result codes, write declaration and preview support without importing repository code.
-- `aos setup update` stages a compatible distribution. `aos --operator setup activate DIGEST` approves a local extension change without updating upstream software. `machine` owns host identity. `fleet` owns repository enrollment. `service watcher status` works without starting the watcher.
+- `aos setup update` stages a compatible distribution regardless of fleet state. See [updates and scoped overrides](plugins.md#updates-and-live-state). `aos --operator setup activate DIGEST` approves a local extension change without updating upstream software. `machine` owns host identity. `fleet` owns repository enrollment. `service watcher status` works without starting the watcher.
 - `aos --help-all` includes `api list|schema|call|serve`, adapter routes and the applicable offline tools. `api` deals with typed operations. It does not manage plugins.
 - Root help adds a Repository section for new roots. Shared help pages identify contributed leaves. Use short summaries and one real example per leaf. Help and explanation are read-only, work before binding and never invoke hooks.
 
