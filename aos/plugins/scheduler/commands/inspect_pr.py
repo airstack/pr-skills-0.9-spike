@@ -1,6 +1,6 @@
 import click
 
-from aos.plugins.commands._shared import NUMBER, command
+from aos.core.cli_fields import NUMBER, command
 
 inspect_pr = command(
     "scheduler.inspect",

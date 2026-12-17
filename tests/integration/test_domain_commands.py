@@ -11,7 +11,6 @@ from click.testing import CliRunner
 
 from aos.bundle import registry
 from aos.cli import cli
-from aos.plugins.commands import commands
 
 
 class DomainCommands(unittest.TestCase):
@@ -23,7 +22,7 @@ class DomainCommands(unittest.TestCase):
         source = patch("aos.cli.__file__", str(root / "aos" / "cli.py"))
         source.start()
         self.addCleanup(source.stop)
-        self.runner = CliRunner()
+        self.runner = CliRunner(env={"AOS_RAW_JSON": "1"})
 
     def execute(self, args, stdin=None):
         result = self.runner.invoke(cli, args.split(), input=stdin)
@@ -31,7 +30,17 @@ class DomainCommands(unittest.TestCase):
         return json.loads(result.output)["data"]
 
     def test_all_public_domain_operations_have_commands(self):
-        groups = {group.name for group in commands} | {"scheduler"}
+        groups = {
+            "control",
+            "decision",
+            "effect",
+            "handoff",
+            "inbox",
+            "protocol",
+            "retention",
+            "scheduler",
+            "seat",
+        }
         actual = {
             command.aos_source
             for _, command in cli.commands.leaves()

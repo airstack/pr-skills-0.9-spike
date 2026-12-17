@@ -1,7 +1,9 @@
 import click
 
+from aos.core.cli_fields import observed
+from aos.plugins.rounds.submission import submit
+
 from ..evidence import LEVELS
-from ._shared import observed, submit
 
 
 @click.command()

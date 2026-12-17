@@ -43,7 +43,7 @@ def instrument(callback, name):
     @wraps(callback)
     def invoke(*args, **kwargs):
         ctx = click.get_current_context()
-        workspace = ctx.find_root().obj
+        workspace = ctx.obj
         if not getattr(workspace, "history", False):
             return callback(*args, **kwargs)
         root = uuid4()

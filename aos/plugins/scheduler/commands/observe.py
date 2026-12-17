@@ -1,6 +1,6 @@
 import click
 
-from aos.plugins.commands._shared import NUMBER, command, number, required
+from aos.core.cli_fields import NUMBER, command, number, required
 
 from ._fields import subjects
 

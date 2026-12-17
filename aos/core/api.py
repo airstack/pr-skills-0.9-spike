@@ -84,6 +84,8 @@ class Result(Wire):
 class Refused(Exception):
     """Stable public code only. Never include arguments or private data."""
 
+    next_command: str | None = None
+
 
 @dataclass(frozen=True)
 class Operation:
@@ -98,6 +100,7 @@ class Operation:
     repair: bool = False
     internal: bool = False
     replay: Literal["receipt", "resource", "verify"] = "receipt"
+    prepare: Callable | None = None
 
 
 @dataclass(frozen=True)
@@ -140,6 +143,7 @@ class Context:
         production=False,
         repository_id=None,
     ):
+        self.prepared = None
         self.actor = actor
         self.now_ms = now_ms
         self._read = read

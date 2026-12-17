@@ -1,4 +1,4 @@
-from aos.plugins.commands._shared import command, number, required
+from aos.core.cli_fields import command, number, required
 
 from ._fields import assignment, subjects
 

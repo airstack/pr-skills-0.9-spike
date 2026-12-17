@@ -17,7 +17,7 @@ class ProviderSwap(TestCase):
     def test_same_protocol_api_with_a_stricter_provider(self):
         default = bundle.registry()
         original = default.plugins["protocol"]
-        complete, current = original.operations
+        complete, *others = original.operations
 
         def strict(ctx, params):
             if params.generation < 2:
@@ -27,7 +27,7 @@ class ProviderSwap(TestCase):
         alternative = replace(
             original,
             id="strict-protocol",
-            operations=(replace(complete, plan=strict), current),
+            operations=(replace(complete, plan=strict), *others),
         )
         config = msgspec.to_builtins(default.config)
         config["slots"]["protocol"] = alternative.id

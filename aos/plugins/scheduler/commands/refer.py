@@ -1,6 +1,6 @@
 import click
 
-from aos.plugins.commands._shared import command, required
+from aos.core.cli_fields import command, required
 
 from ._fields import subjects
 

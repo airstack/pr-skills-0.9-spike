@@ -29,7 +29,7 @@ class Resolution(unittest.TestCase):
         )
 
     def test_replay_of_a_conflict_and_extra_hand_edit(self):
-        runner = CliRunner()
+        runner = CliRunner(env={"AOS_RAW_JSON": "1"})
         with TemporaryDirectory() as directory, chdir(directory):
             self.git("init", "-q", "-b", "main")
             self.git("config", "user.name", "fixture")
@@ -115,7 +115,7 @@ GATE-PART|web|fail
             "--entry",
             "web/src/case.ts::suite > miscounts::wrong count 2",
         ]
-        runner = CliRunner()
+        runner = CliRunner(env={"AOS_RAW_JSON": "1"})
         result = runner.invoke(pr, args, input=log)
         self.assertEqual(result.exit_code, 0, result.output or result.exception)
         self.assertEqual(json.loads(result.output)["matched"], [1, 2])

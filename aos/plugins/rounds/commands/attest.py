@@ -3,11 +3,11 @@ from typing import get_args
 
 import click
 
+from aos.core.cli_fields import target
 from aos.core.context import deliver
 
 from ..contracts import Disposition
 from ..github import package
-from ._shared import target
 
 
 @click.command()

@@ -4,10 +4,10 @@ import click
 import msgspec
 
 from aos.core.api import Name, Refused
+from aos.core.cli_fields import observed
 from aos.core.context import deliver
 from aos.core.registry import digest
 from aos.plugins.board.github import GitHub
-from aos.plugins.rounds.commands._shared import observed
 from aos.plugins.rounds.github import observe
 
 

@@ -104,7 +104,12 @@ class Authority:
                     request, op, params, trace, deadline, preview, plan, provider
                 )
         except Refused as exc:
-            result = Result("refused", str(exc), trace, {})
+            result = Result(
+                "refused",
+                str(exc),
+                trace,
+                {"next": {"cmd": exc.next_command}} if exc.next_command else {},
+            )
         except Conflict:
             result = Result("conflict", "revision_conflict", trace, {})
         except msgspec.DecodeError:
@@ -176,6 +181,14 @@ class Authority:
         key = self.key(request, op, params)
         ctx = self._context(state)
         ctx.provider = provider
+        # Prepare immutable input from trusted local files outside the snapshot.
+        # Recheck the caller under the snapshot before using this input.
+        prepared_for = None
+        if ctx.production and op.prepare:
+            prepared_for = actor_for(self._context(state), self.caller, op.name)
+            if prepared_for.role not in op.roles:
+                raise Refused("role_denied")
+            ctx.prepared = op.prepare(self.store.directory, prepared_for, params)
         with state.db as db:
             db.execute(
                 f"PRAGMA busy_timeout={max(0, int((deadline - monotonic()) * 1000))}"
@@ -186,6 +199,8 @@ class Authority:
                 if active.get("generation") != self.service_generation:
                     raise Refused("stale_watcher")
             ctx.actor = actor_for(ctx, self.caller, op.name)
+            if prepared_for is not None and ctx.actor != prepared_for:
+                raise Refused("stale_execution")
             if ctx.actor.role not in op.roles:
                 raise Refused("role_denied")
             guard(ctx, op, params)

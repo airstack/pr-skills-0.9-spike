@@ -130,7 +130,7 @@ class Project(unittest.TestCase):
         ):
             for extra in (False, True):
                 self.repo.extra = extra
-                result = CliRunner().invoke(
+                result = CliRunner(env={"AOS_RAW_JSON": "1"}).invoke(
                     pr,
                     ["closing-intent", "7", "--repo", self.repo.repo, "--expect", "42"],
                     obj=self.ws,

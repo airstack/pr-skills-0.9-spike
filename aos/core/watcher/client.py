@@ -153,7 +153,7 @@ def wait(root, scope, timeout, caller=None):
             ensure(root, min(START_LIMIT, hard_limit - monotonic()))
 
 
-def background_wait(root, scope, timeout, caller=None):
+def background_wait(root, scope, timeout, caller=None, *, text=False):
     """Replace the CLI with this stdlib-only client so idle waits release plugin memory."""
     import os
 
@@ -168,6 +168,7 @@ def background_wait(root, scope, timeout, caller=None):
             scope,
             str(timeout),
             json.dumps(caller),
+            "text" if text else "json",
         ],
     )
 
@@ -186,4 +187,12 @@ if __name__ == "__main__":
             f"Watcher unavailable: {exc}. Check the source manually.", file=sys.stderr
         )
         raise SystemExit(2) from exc
-    print(json.dumps(reply))
+    if sys.argv[5:] == ["text"]:
+        import runpy
+
+        render = runpy.run_path(str(Path(__file__).resolve().parents[1] / "output.py"))[
+            "render"
+        ]
+        print(render("watch", reply))
+    else:
+        print(json.dumps(reply))

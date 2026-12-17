@@ -26,7 +26,7 @@ class Invocation(unittest.TestCase):
             )
         )
         self.enterContext(patch("aos.cli.lookup", return_value="R_X"))
-        self.runner = CliRunner()
+        self.runner = CliRunner(env={"AOS_RAW_JSON": "1"})
         self.invoke("machine", "enroll")
         self.invoke("fleet", "init", "--repo", "example/project")
         root = self.repo / ".aos-pr-skills"
@@ -160,6 +160,23 @@ def command(ctx):
         self.assertEqual(reply["effects"], [])
         self.assertEqual(files(), before)
         self.assertNotIn("TEST_BROKER_HOST", json.dumps(reply["steps"]))
+
+    def test_separator_cannot_bypass_preview(self):
+        reply = self.runner.invoke(
+            cli,
+            [
+                "--repo-root",
+                str(self.repo),
+                "--operator",
+                "--dry-run",
+                "fleet",
+                "--",
+                "hold",
+                "test",
+            ],
+        )
+        self.assertEqual(reply.exit_code, 2, reply.output)
+        self.assertIn("after the command path", reply.output)
 
     def test_trace_and_hook_order(self):
         reply = self.invoke("--trace", "demo", "run")

@@ -50,6 +50,7 @@ def probe(n):
                         sys.executable,
                         "-m",
                         "aos",
+                        "--raw-json",
                         "--workspace",
                         workspace,
                         "watch",

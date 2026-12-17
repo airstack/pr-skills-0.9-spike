@@ -28,7 +28,7 @@ environment using their installed RECORD hashes, precompiles Python modules
 and checks the resulting build digest. It publishes a private virtual
 environment by rename. All linked checkouts at this digest reuse one
 environment. Repeating `prepare` checks its files again.
-Use a cache outside the checkout, on the same Python
+Use a private cache directory with mode 0700 outside the checkout, on the same Python
 minor version throughout. The default is `.cache/aos/runtimes` under the
 local account's home directory. A different interpreter or damaged cache
 requires a new private cache location and another prepare. The cache
@@ -41,6 +41,91 @@ Set both `AOS_SEAT` and `AOS_EXECUTION` for a bound caller. Only an unbound
 caller can supply `--operator` explicitly. No call installs or updates code.
 Only advisory `hook` calls return quietly on launch failure or timeout.
 Use `verify` and `prepare` for full checks outside the command path.
+
+## Install a reviewed local package
+
+Use a disposable Git repository for this rehearsal. Select the local package
+from a reviewed source. A digest identifies bytes and cannot establish who
+published them. Neither the packager nor the updater fetches a release or
+checks a GitHub tag. An upstream release still needs a verified tag.
+
+```sh
+git init -q "$scratch/consumer"
+target="$scratch/consumer"
+.venv/bin/aos --repo-root "$target" --operator setup init --from "$checkout"
+# Review the proposed files, release notes and migration guide first.
+.venv/bin/aos --repo-root "$target" --operator setup init --from "$checkout" --apply DIGEST
+(cd "$target" && .aos-pr-skills/aos --operator setup version)
+(cd "$target" && .aos-pr-skills/aos --operator setup doctor)
+```
+
+`setup version` identifies the running writer, contract, installed runtime
+and optional skills. `setup doctor` verifies the installed bytes and local
+cache without opening fleet state. Use the development CLI with
+`--repo-root "$target"` if the installed launcher is unavailable.
+`setup check` separately inspects routing and fleet readiness.
+
+To include skills, run `scripts/package.py build DEST --skills SOURCE`
+with the locked development interpreter. SOURCE is a local distribution
+with a `.aos-pr-skills/config/pr-skills.lock` containing one `tag v0.9.x`
+and Git blob entries of the form `file SHA1 .agents/skills/pr-ROLE/PATH`.
+The packager copies just the listed files and lock. Check the pair with
+`scripts/package.py verify DEST`. The runtime and skills have separate
+digests within one approval. Updating a paired installation requires a
+paired candidate. The spike supplies no production skills yet.
+
+## Update and recover
+
+From the primary checkout, preview the next local package. The director
+decides whether to pause after reading the release notes. Preview needs
+no prepared candidate, launches no candidate code and writes no files.
+Adding `--dry-run` keeps the preview behavior even with `--apply`.
+
+```sh
+.aos-pr-skills/aos --operator setup update --from /tmp/next
+.aos-pr-skills/aos --operator setup update --from /tmp/next --apply DIGEST
+.aos-pr-skills/aos --operator setup update --rollback
+.aos-pr-skills/aos --operator setup update --rollback --apply ROLLBACK_DIGEST
+```
+
+The preview digest covers the current and proposed pair, action and
+interruption status. Apply rechecks the files under a local install lock,
+prepares the runtime, and checks the command catalog against approved
+extensions. It never activates tracked plugin edits. Configuration, policy,
+unlisted skill files and plugin source stay with the repository. An edited
+managed file or a collision with an unmanaged file requires inspection.
+An unreadable fleet database, outstanding work or a stopped watcher does
+not prevent an update.
+
+If a candidate changes the contract of a hooked command, the active
+extension may fail the catalog check even when the change adds an optional
+flag. Review the change with `setup explain`. To proceed, save the plugin
+list, remove the affected entries from `pr-skills.json`, then run
+`setup check` and `setup activate DIGEST` with the current runtime.
+Update, restore the list, adapt the hooks and repeat the check and activation
+with the new runtime. During this interval the removed hooks do not run.
+Coordinate any work that relies on them before changing the list.
+
+The updater keeps verified snapshots and a journal under
+`<git-common-dir>/aos-install/`. Place the checkout and Git directory on
+the same local filesystem. Files are replaced individually. The final
+atomic switch of `runtime.sha256` selects the prepared runtime for new
+calls. Existing calls keep their cached Python code. Readers of skill
+files may see an intermediate state until publication finishes. Commit
+the complete checkout change together after verification. Other linked
+checkouts keep their own selection until they take that commit.
+
+If interrupted, inspect `setup doctor`, then repeat the original preview
+or preview `setup update --rollback`. A fresh approval finishes the
+interrupted installation or restores the prior files. For a first install
+there is no previous release, so repeat `setup init` with the original
+package from the development CLI. Recovery refuses to overwrite an unrelated
+edit. It never restores fleet data. Keep the old runtime cache and private
+snapshots available for rollback. The spike has no automatic pruning for
+these copies. If rollback itself stops, repeat the rollback preview and
+approve its new digest. It resumes toward the original rollback target.
+While the journal is pending, required page checks suspend merger renewals
+and new merge attempts. Recording an already observed outcome remains available.
 
 ## Change writers on an enrolled store
 

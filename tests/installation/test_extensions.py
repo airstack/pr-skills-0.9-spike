@@ -298,3 +298,11 @@ class Extensions(unittest.TestCase):
             self.approve()
         with self.assertRaisesRegex(ValueError, "approved extension copy changed"):
             load(self.home, self.bundled)
+
+    def test_read_only_handlers_cannot_acquire_writes_from_hooks(self):
+        self.plugin(
+            "example/tools",
+            hooks=[{"command": "demo.list-items", "after": "hooks/task.py"}],
+        )
+        with self.assertRaisesRegex(ValueError, "write hook on read-only"):
+            self.approve()

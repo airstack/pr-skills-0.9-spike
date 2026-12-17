@@ -192,7 +192,10 @@ class Session:
             try:
                 suppress_writes = validator(frame._ctx.obj, frame._ctx.params)
             except Refused as exc:
-                return response(str(exc), status=1)
+                answer = response(str(exc), status=1)
+                if exc.next_command:
+                    answer["next"] = {"actor": self.actor.seat, "cmd": exc.next_command}
+                return answer
         token = active.set(frame)
         started = monotonic()
         try:
@@ -215,15 +218,26 @@ class Session:
                 if (suppress_writes or result.get("replayed")) and hook.write:
                     self.record(frame, "deferred", reason="replayed")
                     continue
-                if result["execution"] == "skipped" or monotonic() >= self.deadline:
+                if (
+                    result["execution"] in {"skipped", "deferred"}
+                    or monotonic() >= self.deadline
+                ):
                     self.record(frame, "deferred", reason="handler_or_deadline")
                     continue
                 follow = self.step(frame, "after", hook, result)
+                if not follow["ok"] and not hook.write:
+                    frame.note(f"Optional guidance unavailable ({follow['code']}).")
+                    continue
                 if not follow["ok"]:
                     result.setdefault("followups", []).append(follow)
-                    if result["exit"] < follow["exit"]:
+                    if (
+                        result["exit"] < follow["exit"]
+                        or follow["retry"] == "after-reconcile"
+                    ):
                         result.update(
-                            ok=False, exit=follow["exit"], retry=follow["retry"]
+                            ok=False,
+                            exit=max(result["exit"], follow["exit"]),
+                            retry=follow["retry"],
                         )
             return result
         finally:
@@ -236,13 +250,16 @@ def dispatch(ctx):
     opts = root.params
     path = ctx.command.aos_path
     preview = opts["dry_run"] or (
-        path == "pr.landing.run" and not ctx.params.get("publish")
+        path in ("pr.landing.run", "pr.landing.merge") and not ctx.params.get("publish")
     )
     if preview and root.obj.history:
         root.obj = ctx.obj = replace(root.obj, history=False)
     session = Session(ctx, preview, opts["trace"])
     started = time_ns()
-    result = session.execute(Frame(session, ctx))
+    try:
+        result = session.execute(Frame(session, ctx))
+    except Refused as exc:
+        result = response(str(exc), status=1)
     repo_command = session.selection and path in session.selection.commands
     if repo_command and ctx.obj.history and not preview:
         record(
@@ -253,7 +270,32 @@ def dispatch(ctx):
             result["exit"],
             (time_ns() - started) // 1000,
         )
-    if (
+    if not opts["json_output"] and not opts["raw_json"] and not path.startswith("api."):
+        from ..output import render
+
+        if preview:
+            click.echo(f"Dry run · {path} ({result['execution']})")
+        if preview and result["execution"] in {"skipped", "deferred"}:
+            click.echo("No writes performed.")
+        elif (
+            result["code"] in {"completed", "failed"} or path == "setup.check"
+        ) and result["data"] is not None:
+            if isinstance(result["data"], dict) and result["data"].keys() == {"output"}:
+                click.echo(result["data"]["output"])
+            else:
+                click.echo(render(path, plain(result["data"])))
+        else:
+            click.echo(render(path, plain(result)))
+        for follow in result.get("followups", []):
+            click.echo("Follow-up: " + render(path, plain(follow)))
+        for note in session.notes:
+            click.echo(f"[{note['source']}] {note['text']}")
+        for step in session.events:
+            click.echo(
+                f"{step['route']}  {step['phase']}  {step['action']}  {step.get('reason', '')}".rstrip(),
+                err=True,
+            )
+    elif (
         opts["json_output"]
         or preview
         or repo_command
@@ -275,6 +317,8 @@ def dispatch(ctx):
             click.echo(session.original, nl=False)
         elif result["exit"]:
             click.echo(result["code"], err=True)
+            if result.get("next", {}).get("cmd"):
+                click.echo(result["next"]["cmd"], err=True)
         for note in session.notes:
             click.echo(f"[{note['source']}] {note['text']}", err=True)
         for step in session.events:

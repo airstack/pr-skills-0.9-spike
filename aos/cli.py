@@ -57,6 +57,8 @@ class Root(CatalogGroup):
         from .core.invocation.mount import prepare
 
         ctx.meta["source_root"] = source_root(args)
+        if args[:2] == ["protocol", "files"] and ctx.params.get("operator"):
+            ctx.meta["source_root"] = "setup"
         ctx.meta["inspection"] = args[:2] in (
             ["state", "describe"],
             ["state", "export"],
@@ -111,6 +113,12 @@ class Root(CatalogGroup):
     "--dry-run", is_flag=True, help="Trace a preview without writes or service startup."
 )
 @click.option(
+    "--raw-json",
+    is_flag=True,
+    envvar="AOS_RAW_JSON",
+    help="Keep the original command payload for existing scripts.",
+)
+@click.option(
     "--json",
     "json_output",
     is_flag=True,
@@ -148,7 +156,16 @@ class Root(CatalogGroup):
 )
 @click.pass_context
 def cli(
-    ctx, workspace, history, actor, repo_root, operator, trace, dry_run, json_output
+    ctx,
+    workspace,
+    history,
+    actor,
+    repo_root,
+    operator,
+    trace,
+    dry_run,
+    json_output,
+    raw_json,
 ):
     """Run fleet operations. The default workspace is offline.
 

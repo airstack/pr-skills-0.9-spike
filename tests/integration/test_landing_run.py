@@ -29,7 +29,9 @@ class LandingRun(PublicationFixture):
                 generation,
                 *options,
             ]
-            reply = CliRunner().invoke(cli, args, catch_exceptions=False)
+            reply = CliRunner(env={"AOS_RAW_JSON": "1"}).invoke(
+                cli, args, catch_exceptions=False
+            )
         self.assertEqual(reply.exit_code, code, reply.output)
         return json.loads(reply.output)
 
@@ -80,3 +82,76 @@ class LandingRun(PublicationFixture):
         self.assertEqual(
             self.invoke("--publish")["code"], "merged_pending_reconciliation"
         )
+
+    def test_post_merge_failure_and_replay_are_independent_of_publication(self):
+        from aos.core.extensions import activate, check
+        from aos.core.invocation.mount import bundled
+
+        self.claim()
+        checkout = self.operator.store.directory.parent
+        root = checkout / ".aos-pr-skills"
+        plugin = root / "plugins/release"
+        (root / "config").mkdir(parents=True)
+        (plugin / "hooks").mkdir(parents=True)
+        (root / "config/pr-skills.json").write_text(
+            json.dumps(
+                {
+                    "schema": 1,
+                    "aos": {"path": "runtime"},
+                    "plugins": ["plugins/release"],
+                }
+            )
+        )
+        (plugin / "plugin.json").write_text(
+            json.dumps(
+                {
+                    "name": "release",
+                    "api": 1,
+                    "version": "1.0.0",
+                    "hooks": [
+                        {
+                            "command": "pr.landing.run",
+                            "before": "hooks/run.py",
+                            "after": "hooks/run.py",
+                        },
+                        {"command": "pr.landing.merge", "after": "hooks/report.py"},
+                    ],
+                }
+            )
+        )
+        (plugin / "hooks/run.py").write_text("""
+from aos.sdk import before_hook, after_hook
+
+@before_hook(write=True)
+def before(ctx):
+    ctx.note("release preparation")
+
+@after_hook(write=True)
+def after(ctx, result):
+    if result.code=="merged_pending_reconciliation":
+        raise TimeoutError("release receipt lost")
+""")
+        (plugin / "hooks/report.py").write_text("""
+from aos.sdk import after_hook
+@after_hook(write=False)
+def after(ctx, result):
+    ctx.note("granular step")
+""")
+        catalog = bundled(cli.commands)
+        with patch("aos.core.extensions.primary", return_value=checkout):
+            activate(
+                checkout, catalog, check(checkout, catalog)["digest"], operator=True
+            )
+        self.assertEqual(self.invoke()["execution"], "deferred")
+        self.assertEqual(self.forge.put_count, 0)
+        result = self.invoke("--publish", code=2)
+        self.assertEqual(result["code"], "merged_pending_reconciliation")
+        self.assertEqual(result["retry"], "after-reconcile")
+        self.assertEqual(
+            [n["text"] for n in result["guidance"]],
+            ["release preparation", "granular step"],
+        )
+        replay = self.invoke("--publish")
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(replay["guidance"], [])
+        self.assertEqual(self.forge.put_count, 1)

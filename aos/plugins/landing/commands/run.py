@@ -9,6 +9,7 @@ from aos.core.identity import check_frozen
 from aos.core.invocation import current
 from aos.core.invocation.dispatcher import response
 from aos.core.invocation.values import plain
+from aos.plugins.protocol import validate_merger
 
 from ..publication import BUDGET_MS
 from ..rules import LEASE
@@ -111,6 +112,11 @@ def run(workspace, generation, wait, publish, verbose):
                 "unavailable", status=2, outcome="unavailable", retry="safe"
             )
         answer = plain(child)
+        if child.code == "protocol.required":
+            answer["next"] = {
+                "actor": lease["merger"],
+                "cmd": "aos protocol files pr-merger",
+            }
         if child.code == "merged_pending_reconciliation":
             answer["data"] = {**identity, **answer["data"]}
             break
@@ -142,7 +148,10 @@ run.aos_codes = ("pending", "merged_pending_reconciliation", "unknown", "unavail
 
 def validate(workspace, params):
     lease, _ = grant(workspace, params["generation"])
-    return lease["phase"] != "claimed" or bool(lease.get("effect"))
+    if lease["phase"] != "claimed" or lease.get("effect"):
+        return True
+    validate_merger(workspace, params)
+    return False
 
 
 run.aos_validate = validate

@@ -31,7 +31,10 @@ def launch(args):
     checkout = os.path.dirname(here)
     if os.path.commonpath([os.getcwd(), checkout]) != checkout:
         stop("run the launcher from its checkout")
-    with open(os.path.join(here, "runtime.sha256"), encoding="ascii") as f:
+    selector = os.path.join(here, "runtime.sha256")
+    if os.path.islink(selector):
+        stop("invalid runtime selector")
+    with open(selector, encoding="ascii") as f:
         pin = f.read(66).strip()
     if len(pin) != 64 or any(c not in "0123456789abcdef" for c in pin):
         stop("invalid runtime pin")
@@ -41,6 +44,16 @@ def launch(args):
         stop(
             "runtime unavailable; prepare this checkout with scripts/package.py prepare"
         )
+    for directory in (os.path.dirname(root), root):
+        info = os.stat(directory)
+        if (
+            os.path.realpath(directory) != directory
+            or info.st_uid != os.getuid()
+            or info.st_mode & 0o022
+        ):
+            stop("runtime cache must be private")
+    if os.path.islink(os.path.join(root, "ready")):
+        stop("invalid runtime marker")
     with open(os.path.join(root, "ready"), encoding="ascii") as f:
         if f.read(66) != pin + "\n":
             stop("incorrect runtime pin")

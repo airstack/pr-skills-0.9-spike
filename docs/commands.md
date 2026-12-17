@@ -3,9 +3,11 @@
 Run `aos GROUP COMMAND --help` to see the arguments, flags and an
 example. Global options go before the group. In an enrolled checkout
 supply `--repo-root .` and either `--as SEAT EXECUTION` or `--operator`.
-Use `--workspace NAME` for an isolated offline example. The command
-returns the operation result as JSON. Check its exit code and `code`
-before acting on `data`.
+Use `--workspace NAME` for an isolated offline example. Commands print readable text by default, including when piped. Use
+`aos --json setup check` for the result envelope and inspect its exit code,
+`code` and `data`. Existing scripts that parse the original payload can use
+`--raw-json` or set `AOS_RAW_JSON=1` for that process. API commands keep
+their machine formats. Trace steps go to stderr in text mode.
 
 | Group | Commands | Purpose |
 | --- | --- | --- |
@@ -18,7 +20,7 @@ before acting on `data`.
 | `effect` | `prepare`, `status`, `reconcile` | Reserve a manual external action, then record the destination's proof. |
 | `decision` | `ask`, `answer`, `status`, `close`, `escalate` | Track revision-specific questions and rulings. |
 | `handoff` | `begin`, `inventory`, `disable`, `bind`, `attest`, `complete`, `abort` | Replace one receiver while its work stays frozen. |
-| `protocol` | `current`, `complete` | Record the protocol generation and digest for this execution. |
+| `protocol` | `files`, `current`, `complete` | Read the [required pages](scheduler.md#required-reads) and verify completion for this execution. |
 | `retention` | `preview`, `apply` | Inspect cleanup of terminal work and confirm the exact preview digest. |
 
 ## Assign work offline

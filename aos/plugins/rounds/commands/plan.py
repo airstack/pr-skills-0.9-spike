@@ -2,10 +2,10 @@ from pathlib import Path
 
 import click
 
+from aos.core.cli_fields import target
 from aos.core.context import deliver
 
 from ..github import package
-from ._shared import target
 
 FILE = click.Path(exists=True, dir_okay=False, path_type=Path)
 

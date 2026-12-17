@@ -66,6 +66,8 @@ def prepare(cmd, args, ctx):
         cmd = cmd.materialize(ctx.params["dry_run"])
     cmd = copy(cmd)
     if isinstance(cmd, click.Group):
+        if args and args[0] == "--":
+            raise click.UsageError("Place -- after the command path.")
         if args and args[0] in cmd.commands:
             cmd.commands = dict(cmd.commands)
             cmd.commands[args[0]] = prepare(cmd.commands[args[0]], args[1:], ctx)

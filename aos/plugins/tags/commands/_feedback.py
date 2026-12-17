@@ -1,8 +1,8 @@
 import click
 
+from aos.core.cli_fields import NUMBER, target
 from aos.core.context import deliver
 from aos.plugins.board.github import GitHub
-from aos.plugins.rounds.commands._shared import NUMBER, target
 
 from ..publication import publish
 

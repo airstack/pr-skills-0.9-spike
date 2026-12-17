@@ -1,6 +1,6 @@
 # AOS 0.9 implementation
 
-Start with the [grouped CLI and repository hooks](docs/extensions.md). The [design](docs/specs/0.9-cli/README.md) also covers upcoming installation and migration work.
+Start with the [grouped CLI and repository hooks](docs/extensions.md). Try the [offline installation and rollback](docs/packaging.md) in a disposable checkout. The [design](docs/specs/0.9-cli/README.md) describes the intended release.
 
 This repository is the development home of the AOS runtime for pr-skills
 0.9.0. The [integration checklist](docs/implementation.md) separates runtime evidence from the work remaining in the upstream distribution. The default workspace runs offline. The [managed repository mode](docs/managed.md)
@@ -207,8 +207,8 @@ in a new process with a clean environment. Neither test contacts GitHub.
 ## Adding commands
 
 Use Click for argument parsing, validation and plain-text help. Place each
-command in its own module under [core/commands](aos/core/commands/) or the
-owning plugin's [commands](aos/plugins/capture/commands/) directory. Keep the
+command in its own module under the owning plugin's [commands](aos/plugins/capture/commands/)
+directory. Use [shared Click helpers](aos/core/cli_fields.py) for common fields. Keep the
 domain work in library functions. Export the command from its package and
 register its exported names in [routes.py](aos/routes.py). Use the first docstring line for
 the command list. Explain inputs, results and retries on the detailed page
