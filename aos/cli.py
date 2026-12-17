@@ -14,15 +14,46 @@ from .core.identity import OPERATOR
 from .core.local_config import diagnostics
 from .plugins import decode
 from .plugins.board.repository import lookup
-from .routes import Routes
+from .routes import CatalogGroup, Routes, help_all, source_root
 
 
-class Root(click.Group):
+class Root(CatalogGroup):
     """Resolve command-only help before opening a checkout or authenticating."""
 
+    def _selected(self, ctx):
+        repo = ctx.params.get("repo_root")
+        if repo and (location(repo).parent / "aos-extensions").exists():
+            from .core.extensions import load
+            from .core.invocation.mount import bundled, mount
+
+            selection = load(repo, bundled(self.commands))
+            ctx.meta["selection"] = selection
+            return mount(self, selection)
+        return self
+
+    def get_help(self, ctx):
+        selected = self._selected(ctx)
+        return CatalogGroup.get_help(selected, ctx)
+
     def resolve_command(self, ctx, args):
+        from .core.invocation.mount import prepare
+
+        ctx.meta["source_root"] = source_root(args)
+        ctx.meta["inspection"] = args[:2] in (
+            ["state", "describe"],
+            ["state", "export"],
+        )
+        if args and args[0] not in {
+            "setup",
+            "service",
+            "state",
+            "events",
+            "api",
+            "hook",
+        }:
+            ctx.command = self._selected(ctx)
         if args and args[-1] in ("--help", "-h"):
-            command, context = self, ctx
+            command, context = ctx.command, ctx
             for name in args[:-1]:
                 if not isinstance(command, click.Group) or name not in command.commands:
                     break
@@ -31,10 +62,31 @@ class Root(click.Group):
             else:
                 click.echo(context.get_help())
                 ctx.exit()
-        return super().resolve_command(ctx, args)
+        name, cmd, rest = CatalogGroup.resolve_command(ctx.command, ctx, args)
+        return name, prepare(cmd, rest, ctx), rest
 
 
 @click.group(cls=Root, context_settings={"help_option_names": ["-h", "--help"]})
+@click.option(
+    "--help-all",
+    is_flag=True,
+    is_eager=True,
+    expose_value=False,
+    callback=help_all,
+    help="Show API, harness and offline commands.",
+)
+@click.option(
+    "--trace", is_flag=True, help="Run normally and report the invocation steps."
+)
+@click.option(
+    "--dry-run", is_flag=True, help="Trace a preview without writes or service startup."
+)
+@click.option(
+    "--json",
+    "json_output",
+    is_flag=True,
+    help="Emit one structured result including guidance.",
+)
 @click.option(
     "--workspace",
     default="demo",
@@ -65,7 +117,9 @@ class Root(click.Group):
     help="Explicit local operator mode for an enrolled repository.",
 )
 @click.pass_context
-def cli(ctx, workspace, history, actor, repo_root, operator):
+def cli(
+    ctx, workspace, history, actor, repo_root, operator, trace, dry_run, json_output
+):
     """Run fleet operations. The default workspace is offline.
 
     Global options go before the command. Run COMMAND --help for examples.
@@ -73,11 +127,11 @@ def cli(ctx, workspace, history, actor, repo_root, operator):
 
     \b
     Try it
-      aos inspect tests/fixtures/synthetic.jsonl
-      aos import tests/fixtures/synthetic.jsonl
-      aos wait pr/7
+      aos pr --help
+      aos --dry-run fleet hold --help
+      aos watch --scope pr/7 --timeout 0
     """
-    history = history or os.environ.get("AOS_HISTORY") == "yes"
+    history = (history or os.environ.get("AOS_HISTORY") == "yes") and not dry_run
     if not workspace.isalnum():
         raise click.BadParameter("use an alphanumeric name", param_hint="--workspace")
     root = Path(__file__).resolve().parents[1] / "local" / workspace
@@ -87,6 +141,16 @@ def cli(ctx, workspace, history, actor, repo_root, operator):
 
         return load(raw)
 
+    if repo_root:
+        binding = (os.getenv("AOS_SEAT"), os.getenv("AOS_EXECUTION"))
+        if any(binding):
+            if (
+                not all(binding)
+                or (actor and actor != binding)
+                or binding == ("operator", "local")
+            ):
+                raise click.UsageError("incomplete or mismatched seat binding")
+            actor = binding
     if actor and operator:
         raise click.UsageError("choose either --operator or --as")
     caller = (
@@ -99,13 +163,14 @@ def cli(ctx, workspace, history, actor, repo_root, operator):
         return
     if ctx.get_parameter_source("workspace") == click.core.ParameterSource.COMMANDLINE:
         raise click.UsageError("choose --workspace or --repo-root")
-    hook = ctx.invoked_subcommand == "hook"
+    source = ctx.meta["source_root"]
+    hook = source == "hook"
     if not operator and not actor and not hook:
         raise click.UsageError("select --as SEAT EXECUTION or --operator")
     repo = node = None
     try:
         root = location(repo_root)
-        if ctx.invoked_subcommand not in {
+        if source not in {
             "fleet",
             "host",
             "setup",
@@ -119,9 +184,9 @@ def cli(ctx, workspace, history, actor, repo_root, operator):
         }:
             config = root / "plugins.json"
             selected = registry(config.read_bytes() if config.exists() else None)
-            repo, node = inspect(root, selected.pin)
+            repo, node = inspect(root, None if ctx.meta["inspection"] else selected.pin)
             if "AOS_HISTORY" not in os.environ:
-                history = history or diagnostics(root)
+                history = (history or diagnostics(root)) and not dry_run
     except (Refused, OSError, ValueError, sqlite3.Error):
         if hook:
             ctx.exit(0)

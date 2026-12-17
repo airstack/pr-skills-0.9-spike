@@ -1,6 +1,8 @@
 import click
 
+from .activate import activate
 from .check import check
+from .explain import explain
 
 
 @click.group()
@@ -13,3 +15,7 @@ def setup():
 
 
 setup.add_command(check)
+
+
+setup.add_command(activate)
+setup.add_command(explain)
