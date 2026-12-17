@@ -27,6 +27,7 @@ In that package create `commands/version/status.py`.
 ```python
 from aos.sdk import command, option
 
+
 @command(write=False)
 @option("--target", required=True)
 def command(ctx, target):
@@ -39,9 +40,13 @@ Create `hooks/landing.py` beside the commands directory.
 ```python
 from aos.sdk import after_hook
 
+
 @after_hook(write=False)
 def after(ctx, result):
-    if result.execution == "executed" and result.code == "merged_pending_reconciliation":
+    if (
+        result.execution == "executed"
+        and result.code == "merged_pending_reconciliation"
+    ):
         report = ctx.run("demo.version.status", target=result.data.target)
         if report.ok:
             ctx.note(f"Pending version intents: {report.data.count}")
