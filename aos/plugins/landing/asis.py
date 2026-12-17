@@ -1,4 +1,4 @@
-"""Decide whether the reviewed head can land against the observed default branch."""
+"""Decide whether the reviewed head can land against the authorized target branch."""
 
 from fnmatch import fnmatchcase
 

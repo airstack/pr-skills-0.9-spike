@@ -114,6 +114,16 @@ operations = (
         internal=True,
     ),
     Operation(
+        "landing.observed",
+        inputs.Observed,
+        publication.observed,
+        ("merger",),
+        "landing.publication.observed",
+        outputs.Observed,
+        replay="resource",
+        internal=True,
+    ),
+    Operation(
         "landing.status",
         inputs.Status,
         rules.status,

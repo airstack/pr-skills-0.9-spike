@@ -15,7 +15,7 @@ class AsIs(PublicationFixture):
     def setUp(self):
         super().setUp()
         self.config = {"AOS_MERGE_ASIS_CI": "yes", "AOS_MERGE_CI_START": "manual"}
-        self.tip = self.forge.row["baseRefOid"] = TIP
+        self.tip = self.forge.branch_tip = self.forge.row["baseRefOid"] = TIP
         self.commit = self.forge.row["last"]["nodes"][0]["commit"]
         self.changed = [{"filename": "other.py"}]
         self.old_name = None
@@ -141,7 +141,7 @@ class AsIs(PublicationFixture):
             )
         self.claim()
         self.assertEqual(self.run_merge(False).code, "read")
-        self.tip = self.forge.row["baseRefOid"] = "1" * 40
+        self.tip = self.forge.branch_tip = self.forge.row["baseRefOid"] = "1" * 40
         self.assertEqual(
             self.run_merge(True).code, "landing.local_gate_evidence_required"
         )

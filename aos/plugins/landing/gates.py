@@ -49,6 +49,8 @@ def build(forge, view, pr, plan, signoff, cfg, required, proof):
             raise Refused("landing.invalid_gate_path")
     return {
         "repo": forge.repo,
+        "repository_id": view.evidence.repository_id,
+        "target": view.evidence.target,
         "base": view.tip,
         "head": view.evidence.head,
         "pr": pr,

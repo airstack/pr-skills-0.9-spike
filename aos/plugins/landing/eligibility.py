@@ -21,6 +21,10 @@ def active_seat(ctx: Context, seat: str, *roles: str) -> dict:
 def eligible(ctx: Context, request, owner: str, issue: int, *, preview=False) -> str:
     if not preview:
         require_provider(ctx)
+        if ctx.production and (
+            not request.evidence or not request.evidence.target_allowed
+        ):
+            raise Refused("landing.target_not_allowed")
     pr = request.pr
     for scope in ("fleet", f"pr/{pr}"):
         if (ctx.get(f"control/{scope}") or {}).get("active"):

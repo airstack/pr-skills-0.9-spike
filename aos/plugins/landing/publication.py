@@ -10,7 +10,7 @@ from aos.core.types import Head
 from aos.plugins import effects
 from aos.plugins.rounds.github import observation
 
-from . import preflight, rules, validation
+from . import destination, preflight, rules, validation
 
 # gh has a 15s hard timeout. Reserve an extra five seconds for process overhead.
 BUDGET_MS = 20_000
@@ -36,6 +36,12 @@ def _authorize(ctx, p):
     root = rules._grant_parties(ctx, p, ctx.actor.seat, ctx.actor.execution)
     if root != lease["root"]:
         raise Refused("landing.wrong_root")
+    if (
+        lease.get("target") != p.evidence.target
+        or lease.get("repository_id") != p.evidence.repository_id
+        or p.evidence.repository_id != ctx.repository_id
+    ):
+        raise Refused("landing.destination_mismatch")
     guard_merge(ctx, p.pr, root, ctx.actor.seat)
     validation.require(ctx, p)
     if ctx.get(f"effects/pr/{p.pr}"):
@@ -50,6 +56,9 @@ def preview(ctx, p):
     return {
         "pr": p.pr,
         "generation": p.generation,
+        "target": lease["target"],
+        "repository_id": lease["repository_id"],
+        "head": p.head,
         "remaining_ms": min(lease["expires_ms"], ctx.valid_until_ms) - ctx.now_ms,
         "effect": None,
     }
@@ -66,7 +75,9 @@ def prepare(ctx, p):
             kind="merge",
             target=f"pr/{p.pr}",
             revision=p.head,
-            fingerprint=digest([p.plan, p.signoff]),
+            fingerprint=digest(
+                [p.plan, p.signoff, lease["repository_id"], lease["target"]]
+            ),
             intent=p.generation,
             pr=p.pr,
         ),
@@ -75,6 +86,38 @@ def prepare(ctx, p):
         rules.LEASE, {**lease, "effect": record["key"], "attempt": record["attempt"]}
     )
     return {**result, "effect": record["key"]}
+
+
+def observed(ctx, p):
+    """Preserve the merger's evidence. Only its supervisor may spend the grant."""
+    lease = rules._current(ctx, p)
+    if (
+        not ctx.production
+        or not ctx.provider
+        or lease["phase"] != "uncertain"
+        or not lease.get("effect")
+        or (lease["merger"], lease["execution"])
+        != (ctx.actor.seat, ctx.actor.execution)
+        or lease.get("receipt")
+        or lease.get("observed")
+    ):
+        raise Refused("landing.reconcile_required")
+    facts = msgspec.to_builtins(p)
+    verified = (
+        p.repository_id == lease["repository_id"] == ctx.repository_id
+        and p.target == lease["target"]
+        and p.merge_sha == p.reply_sha
+        and p.open_issues is not None
+        and set(p.open_issues) <= set(lease["issues"])
+    )
+    if verified:
+        facts.pop("reply_sha")
+        facts["effect"] = lease["effect"]
+        lease["receipt"] = facts
+    else:
+        lease["observed"] = facts
+    ctx.put(rules.LEASE, lease)
+    return {"verified": verified}
 
 
 def merge(authority, forge, pr, head, issues, plan, generation, publish):
@@ -102,30 +145,41 @@ def merge(authority, forge, pr, head, issues, plan, generation, publish):
         reply = forge.api(
             path + "/merge", {"sha": head, "merge_method": "merge"}, method="PUT"
         )
-        observed = forge.api(path)
-        if not (
-            reply["merged"] is True
-            and observed["number"] == pr
-            and observed["head"]["sha"] == head
-            and observed["state"] == "closed"
-            and observed["merged"] is True
-            and observed["merge_commit_sha"] == reply["sha"]
-        ):
-            raise OSError("unverified destination")
         sha = msgspec.convert(reply["sha"], Head)
-        open_issues = []
-        for issue in issues:
-            row = forge.api(f"repos/{forge.repo}/issues/{issue}")
-            if row["number"] != issue or row["state"] not in ("open", "closed"):
-                raise OSError("unverified issue")
-            if row["state"] == "open":
-                open_issues.append(issue)
-    except (KeyError, ValueError, TypeError, OSError) as exc:
+        if reply["merged"] is not True:
+            raise OSError("unverified response")
+        facts = destination.inspect(forge, pr, head)
+        if facts.pop("outcome") != "merged":
+            raise OSError("unverified destination")
+        opened = []
+        try:
+            for issue in issues:
+                row = forge.api(f"repos/{forge.repo}/issues/{issue}")
+                if row["number"] != issue or row["state"] not in ("open", "closed"):
+                    raise OSError("unverified issue")
+                if row["state"] == "open":
+                    opened.append(issue)
+        except (KeyError, TypeError, OSError):
+            opened = None
+        receipt = authority.provider_call(
+            "landing.observed",
+            dict(
+                facts,
+                pr=pr,
+                head=head,
+                generation=generation,
+                reply_sha=sha,
+                open_issues=opened,
+            ),
+        )
+        if receipt.exit_code or not receipt.data["verified"]:
+            raise OSError("unverified publication")
+    except (KeyError, ValueError, TypeError, OSError, Refused) as exc:
         raise OSError(
-            "Merge outcome requires reconciliation. Stop the merger and run aos landing reconcile."
+            "Merge outcome requires reconciliation. Stop the merger and run aos pr landing reconcile."
         ) from exc
     return msgspec.structs.replace(
-        result,
+        receipt,
         code="merged_pending_reconciliation",
-        data={**result.data, "merge_sha": sha, "open_issues": open_issues},
+        data={**result.data, "merge_sha": sha, "open_issues": opened},
     )

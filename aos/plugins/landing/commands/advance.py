@@ -41,6 +41,8 @@ def advance(
                     "head": head,
                     "generation": generation,
                     "merge_sha": observed["merge_sha"],
+                    "target": observed["target"],
+                    "repository_id": observed["repository_id"],
                     "next_pr": next_pr,
                     "next_head": next_head,
                     "next_plan": next_plan,
