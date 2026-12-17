@@ -148,18 +148,26 @@ def merge(authority, forge, pr, head, issues, plan, generation, publish):
         sha = msgspec.convert(reply["sha"], Head)
         if reply["merged"] is not True:
             raise OSError("unverified response")
-        facts = destination.inspect(forge, pr, head)
-        if facts.pop("outcome") != "merged":
-            raise OSError("unverified destination")
+        # A success reply still constrains reconciliation when a later
+        # destination or issue read fails. Save the SHA alongside the intent.
+        facts = {}
         opened = []
         try:
+            facts = destination.inspect(forge, pr, head)
+            if (
+                facts.pop("outcome") != "merged"
+                or facts["merge_sha"] != sha
+                or facts["target"] != result.data["target"]
+                or facts["repository_id"] != result.data["repository_id"]
+            ):
+                raise OSError("unverified destination")
             for issue in issues:
                 row = forge.api(f"repos/{forge.repo}/issues/{issue}")
                 if row["number"] != issue or row["state"] not in ("open", "closed"):
                     raise OSError("unverified issue")
                 if row["state"] == "open":
                     opened.append(issue)
-        except (KeyError, TypeError, OSError):
+        except (KeyError, TypeError, OSError, Refused):
             opened = None
         receipt = authority.provider_call(
             "landing.observed",

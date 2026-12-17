@@ -91,11 +91,11 @@ class Observed(Wire):
     pr: Number
     head: Head
     generation: Number
-    target: Branch
-    repository_id: RepositoryID
-    merge_sha: Head
     reply_sha: Head
     open_issues: tuple[Number, ...] | None
+    target: Branch | None = None
+    repository_id: RepositoryID | None = None
+    merge_sha: Head | None = None
 
 
 class Status(Wire):
