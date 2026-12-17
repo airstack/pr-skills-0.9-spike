@@ -218,15 +218,26 @@ class Session:
                 if (suppress_writes or result.get("replayed")) and hook.write:
                     self.record(frame, "deferred", reason="replayed")
                     continue
-                if result["execution"] == "skipped" or monotonic() >= self.deadline:
+                if (
+                    result["execution"] in {"skipped", "deferred"}
+                    or monotonic() >= self.deadline
+                ):
                     self.record(frame, "deferred", reason="handler_or_deadline")
                     continue
                 follow = self.step(frame, "after", hook, result)
+                if not follow["ok"] and not hook.write:
+                    frame.note(f"Optional guidance unavailable ({follow['code']}).")
+                    continue
                 if not follow["ok"]:
                     result.setdefault("followups", []).append(follow)
-                    if result["exit"] < follow["exit"]:
+                    if (
+                        result["exit"] < follow["exit"]
+                        or follow["retry"] == "after-reconcile"
+                    ):
                         result.update(
-                            ok=False, exit=follow["exit"], retry=follow["retry"]
+                            ok=False,
+                            exit=max(result["exit"], follow["exit"]),
+                            retry=follow["retry"],
                         )
             return result
         finally:
@@ -239,13 +250,16 @@ def dispatch(ctx):
     opts = root.params
     path = ctx.command.aos_path
     preview = opts["dry_run"] or (
-        path == "pr.landing.run" and not ctx.params.get("publish")
+        path in ("pr.landing.run", "pr.landing.merge") and not ctx.params.get("publish")
     )
     if preview and root.obj.history:
         root.obj = ctx.obj = replace(root.obj, history=False)
     session = Session(ctx, preview, opts["trace"])
     started = time_ns()
-    result = session.execute(Frame(session, ctx))
+    try:
+        result = session.execute(Frame(session, ctx))
+    except Refused as exc:
+        result = response(str(exc), status=1)
     repo_command = session.selection and path in session.selection.commands
     if repo_command and ctx.obj.history and not preview:
         record(

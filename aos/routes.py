@@ -128,6 +128,7 @@ READ_ONLY = frozenset(
         "pr.collisions",
         "pr.known-red",
         "pr.stack",
+        "protocol.files",
         "pr.status",
         "pr.sweep",
         "protocol.files",

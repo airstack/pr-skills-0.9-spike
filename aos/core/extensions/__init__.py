@@ -214,6 +214,14 @@ def _prepare(packages, commands, hooks, bundled):
             )
             if type(write) is not bool or type(dry_run) is not bool:
                 raise ValueError("invalid write or dry_run declaration")
+            if binding.phase != "command" and write:
+                owner_writes = (
+                    metadata[_key(commands[path][0])][0]
+                    if path in commands
+                    else getattr(bundled[path], "aos_write", True)
+                )
+                if not owner_writes:
+                    raise ValueError(f"write hook on read-only command: {path}")
             fields, formatted = (), ""
             if binding.phase == "command":
                 fields = tuple(p.name for p in fn.params if p.expose_value)

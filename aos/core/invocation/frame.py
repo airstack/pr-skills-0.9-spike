@@ -156,7 +156,19 @@ class Frame:
                 ctx.params.update(fields)
             else:
                 child_params(ctx, fields)
-            return freeze(self._session.execute(Frame(self._session, ctx, self)))
+            was_preview = self._session.preview
+            try:
+                if path in {
+                    "pr.landing.run",
+                    "pr.landing.merge",
+                } and not ctx.params.get("publish"):
+                    self._session.preview = True
+                    from dataclasses import replace
+
+                    ctx.obj = replace(ctx.obj, history=False)
+                return freeze(self._session.execute(Frame(self._session, ctx, self)))
+            finally:
+                self._session.preview = was_preview
 
     def api(self, operation, **fields):
         if self._ctx.meta.get("standalone"):
