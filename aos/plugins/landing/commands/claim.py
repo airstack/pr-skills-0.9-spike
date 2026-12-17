@@ -1,6 +1,7 @@
 import click
 
-from aos.plugins.rounds.commands._shared import NUMBER, observed, submit
+from aos.core.cli_fields import NUMBER, observed
+from aos.plugins.rounds.submission import submit
 
 
 @click.command()

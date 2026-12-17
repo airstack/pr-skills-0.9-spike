@@ -13,9 +13,9 @@ import click
 from click.testing import CliRunner
 
 from aos.core.activity import summary
-from aos.core.commands.events import events
 from aos.core.context import Workspace
 from aos.core.history import History, StaleCursor
+from aos.plugins.events.commands import events
 
 FLEET, PRODUCER = str(uuid.uuid4()), str(uuid.uuid4())
 

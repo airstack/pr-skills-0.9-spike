@@ -1,6 +1,6 @@
 import click
 
-from aos.plugins.commands._shared import NUMBER, required
+from aos.core.cli_fields import NUMBER, required
 
 
 def subjects(*, include_pr=True, require_issue=False):

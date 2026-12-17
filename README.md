@@ -207,8 +207,8 @@ in a new process with a clean environment. Neither test contacts GitHub.
 ## Adding commands
 
 Use Click for argument parsing, validation and plain-text help. Place each
-command in its own module under [core/commands](aos/core/commands/) or the
-owning plugin's [commands](aos/plugins/capture/commands/) directory. Keep the
+command in its own module under the owning plugin's [commands](aos/plugins/capture/commands/)
+directory. Use [shared Click helpers](aos/core/cli_fields.py) for common fields. Keep the
 domain work in library functions. Export the command from its package and
 register its exported names in [routes.py](aos/routes.py). Use the first docstring line for
 the command list. Explain inputs, results and retries on the detailed page

@@ -1,8 +1,8 @@
 import click
 
+from aos.core.cli_fields import observed
 from aos.core.context import deliver
 from aos.plugins.board.github import GitHub
-from aos.plugins.rounds.commands._shared import observed
 
 from ..validation import validate
 

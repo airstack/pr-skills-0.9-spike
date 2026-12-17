@@ -20,18 +20,18 @@ can overlap without a pause or migration. Each checkout keeps its own launcher.
 
 | Slot | Responsibility |
 | --- | --- |
-| [seat](../aos/plugins/seats.py) | Enforce parent roles, reserve routes and fence executions. |
-| [protocol](../aos/plugins/protocol.py) | Record the latest read digest per execution. |
-| [control](../aos/plugins/controls.py) | Apply holds and authorize releases. |
+| [seat](../aos/plugins/seats/) | Enforce parent roles, reserve routes and fence executions. |
+| [protocol](../aos/plugins/protocol/) | Record the latest read digest per execution. |
+| [control](../aos/plugins/controls/) | Apply holds and authorize releases. |
 | [board](../aos/plugins/board/) | Verify posts, track rotation and deliver orders and reports. |
-| [inbox](../aos/plugins/inbox.py) | Route messages and record consumption. |
+| [inbox](../aos/plugins/inbox/) | Route messages and record consumption. |
 | [review](../aos/plugins/rounds/) | Check roster independence, packages and attestations. |
 | [landing](../aos/plugins/landing/) | Gate grants and reconcile uncertain landings. |
-| [watch](../aos/plugins/watch.py) | Fence the shared watcher and scope notifications. |
+| [watch](../aos/plugins/watch/) | Fence the shared watcher and scope notifications. |
 | [supervision](../aos/plugins/supervision/) | Track progress, stalled work and supervisor alerts. |
 | [scheduler](../aos/plugins/scheduler/) | Reserve work, track PR evidence and route changes. |
 | [decision](../aos/plugins/decisions/) | Route rulings and escalate overdue requests. |
-| [effect](../aos/plugins/effects.py) | Journal external attempts and outcomes. |
+| [effect](../aos/plugins/effects/) | Journal external attempts and outcomes. |
 | [handoff](../aos/plugins/handoff/) | Freeze a subtree and verify its successor. |
 | [thread](../aos/plugins/threads/) | Check settlement risk before landing. |
 | [tag](../aos/plugins/tags/) | Publish and verify PR feedback. |

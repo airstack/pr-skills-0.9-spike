@@ -84,7 +84,7 @@ class CLI(unittest.TestCase):
 
     def test_watch_supports_explicit_and_legacy_scope_without_eating_actions(self):
         runner = CliRunner()
-        with patch("aos.core.commands.watch.run") as wait:
+        with patch("aos.plugins.watch.commands.watch.run") as wait:
             for args in ("watch pr/7 --timeout 0", "watch --scope pr/7 --timeout 0"):
                 observed = runner.invoke(cli, args.split())
                 self.assertEqual(observed.exit_code, 0, observed.output)

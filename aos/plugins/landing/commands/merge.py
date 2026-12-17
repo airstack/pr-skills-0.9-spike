@@ -1,9 +1,9 @@
 import click
 
+from aos.core.cli_fields import NUMBER, observed
 from aos.core.context import deliver
 from aos.core.invocation import active
 from aos.plugins.board.github import GitHub
-from aos.plugins.rounds.commands._shared import NUMBER, observed
 
 from ..publication import merge as publish_merge
 

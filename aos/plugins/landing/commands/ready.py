@@ -1,6 +1,6 @@
 import click
 
-from aos.plugins.commands._shared import command
+from aos.core.cli_fields import command
 
 ready = command(
     "landing.ready",
