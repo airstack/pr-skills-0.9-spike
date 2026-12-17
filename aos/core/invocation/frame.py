@@ -138,6 +138,11 @@ class Frame:
         if path in self.stack or len(self.stack) >= 8:
             raise Refused("command_cycle_or_depth")
         cmd = self._session.leaf(path)
+        if (
+            self._ctx.meta.get("standalone")
+            and path not in self._session.selection.commands
+        ):
+            raise Refused("fleet.unenrolled")
         if cmd.aos_path != path or "force" in fields:
             raise Refused("invalid_child_route")
         if fields.get("publish") and not self.original_args.get("publish"):
@@ -154,6 +159,8 @@ class Frame:
             return freeze(self._session.execute(Frame(self._session, ctx, self)))
 
     def api(self, operation, **fields):
+        if self._ctx.meta.get("standalone"):
+            raise Refused("fleet.unenrolled")
         self._session.check_budget()
         with self._ctx.obj.authority(readonly=True) as authority:
             op = authority.registry.operations.get(operation)

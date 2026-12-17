@@ -17,7 +17,11 @@ def explain(ctx, route):
     root = ctx.find_root()
     repo = root.params.get("repo_root")
     catalog = bundled(root.command.commands)
-    selection = load(repo, catalog) if repo else None
+    try:
+        selection = load(repo, catalog) if repo else None
+    except (OSError, ValueError):
+        emit({"active": "damaged", "next": "aos setup check"})
+        ctx.exit(2)
     commands = selection.commands if selection else {}
     hooks = selection.hooks if selection else {}
     paths = {cmd.aos_path for cmd in catalog.values()} | set(commands)
@@ -37,7 +41,10 @@ def explain(ctx, route):
             "dry_run": entry.dry_run if entry else getattr(cmd, "aos_dry_run", False),
             "hooks": [
                 {
-                    "phase": h.phase, "provider": h.provider, "write": h.write, "dry_run": h.dry_run
+                    "phase": h.phase,
+                    "provider": h.provider,
+                    "write": h.write,
+                    "dry_run": h.dry_run,
                 }
                 for h in hooks.get(path, ())
             ],

@@ -118,6 +118,15 @@ def after(ctx,result):
     ctx.instruct("check the evidence")
 """,
         )
+        self.write(
+            "commands/hello",
+            """
+from aos.sdk import command
+@command(write=False)
+def command(ctx):
+    return {"ready":True}
+""",
+        )
         candidate = self.invoke("setup", "check", code=None)["extensions"]
         self.invoke("setup", "activate", candidate["digest"])
 
@@ -178,3 +187,37 @@ def after(ctx,result):
         self.assertEqual(result["retry"], "after-reconcile")
         self.assertEqual(result["followups"][0]["code"], "hook_write_unknown")
         self.assertNotIn("never in trace", json.dumps(result))
+
+    def test_help_and_emergency_controls_survive_bad_pointer(self):
+        pointer = self.repo / ".git/aos-extensions/active"
+        pointer.chmod(0o600)
+        pointer.write_bytes(b"damaged")
+        for path in ([], ["fleet", "hold"]):
+            reply = self.runner.invoke(
+                cli, ["--repo-root", str(self.repo), *path, "--help"]
+            )
+            self.assertEqual(reply.exit_code, 0, reply.output)
+            self.assertIn("Usage:", reply.stdout)
+        self.assertEqual(
+            self.invoke("fleet", "hold", "maintenance")["code"], "committed"
+        )
+        self.assertEqual(self.invoke("setup", "explain", code=2)["active"], "damaged")
+        self.assertEqual(
+            self.invoke("fleet", "release", "maintenance")["code"], "committed"
+        )
+        candidate = self.invoke("setup", "check", code=None)["extensions"]
+        self.invoke("setup", "activate", candidate["digest"])
+
+    def test_standalone_does_not_create_a_fleet(self):
+        state = self.repo / ".git/aos"
+        state.rename(self.repo / "backup")
+        for flags in ([], ["--dry-run"]):
+            self.assertTrue(self.invoke(*flags, "demo", "hello")["data"]["ready"])
+        self.assertEqual(
+            self.invoke("demo", "inner", "--value", "2", code=1)["code"],
+            "fleet.unenrolled",
+        )
+        self.assertFalse(state.exists())
+        reply = self.runner.invoke(cli, ["--repo-root", str(self.repo), "--help"])
+        self.assertIn("Repository", reply.stdout)
+        self.assertIn("demo", reply.stdout)

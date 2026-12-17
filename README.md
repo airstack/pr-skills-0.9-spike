@@ -1,6 +1,6 @@
 # AOS 0.9 implementation
 
-Proposed 0.9 changes are in the [CLI and repository plugin design](docs/specs/0.9-cli/README.md). Examples there describe the target behavior.
+Start with the [grouped CLI and repository hooks](docs/extensions.md). The [design](docs/specs/0.9-cli/README.md) also covers upcoming installation and migration work.
 
 This repository is the development home of the AOS runtime for pr-skills
 0.9.0. The [integration checklist](docs/implementation.md) separates runtime evidence from the work remaining in the upstream distribution. The default workspace runs offline. The [managed repository mode](docs/managed.md)

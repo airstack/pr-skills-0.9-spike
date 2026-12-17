@@ -20,19 +20,30 @@ from .routes import CatalogGroup, Routes, help_all, source_root
 class Root(CatalogGroup):
     """Resolve command-only help before opening a checkout or authenticating."""
 
-    def _selected(self, ctx):
+    def _selected(self, ctx, *, recovery=False):
         repo = ctx.params.get("repo_root")
         if repo and (location(repo).parent / "aos-extensions").exists():
             from .core.extensions import load
             from .core.invocation.mount import bundled, mount
 
-            selection = load(repo, bundled(self.commands))
+            try:
+                selection = load(repo, bundled(self.commands))
+            except (OSError, ValueError) as exc:
+                if not recovery:
+                    raise click.ClickException(
+                        "Extension index unavailable. Run aos setup check and reactivate the reviewed digest."
+                    ) from exc
+                click.echo(
+                    "Extension index unavailable. Using bundled commands. Run aos setup check.",
+                    err=True,
+                )
+                return self
             ctx.meta["selection"] = selection
             return mount(self, selection)
         return self
 
     def get_help(self, ctx):
-        selected = self._selected(ctx)
+        selected = self._selected(ctx, recovery=True)
         return CatalogGroup.get_help(selected, ctx)
 
     def resolve_command(self, ctx, args):
@@ -51,7 +62,18 @@ class Root(CatalogGroup):
             "api",
             "hook",
         }:
-            ctx.command = self._selected(ctx)
+            recovery = args[-1] in ("--help", "-h") or ctx.meta["source_root"] in (
+                "control",
+                "switch",
+            )
+            ctx.command = self._selected(ctx, recovery=recovery)
+            selection = ctx.meta.get("selection")
+            if selection:
+                ctx.meta["repo_command"] = any(
+                    args[: len(parts)] == parts
+                    for path in selection.commands
+                    if (parts := path.split("."))
+                )
         if args and args[-1] in ("--help", "-h"):
             command, context = ctx.command, ctx
             for name in args[:-1]:
@@ -108,6 +130,7 @@ class Root(CatalogGroup):
 )
 @click.option(
     "--repo-root",
+    is_eager=True,
     type=click.Path(exists=True, file_okay=False, path_type=Path),
     help="Use an enrolled Git repository.",
 )
@@ -170,6 +193,14 @@ def cli(
     repo = node = None
     try:
         root = location(repo_root)
+        if (
+            ctx.meta.get("repo_command")
+            and operator
+            and not (root / "managed").exists()
+        ):
+            # Standalone extensions may run before enrollment. Authority access still refuses.
+            source = "setup"
+            ctx.meta["standalone"] = True
         if source not in {
             "fleet",
             "host",
