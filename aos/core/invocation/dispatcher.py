@@ -192,7 +192,10 @@ class Session:
             try:
                 suppress_writes = validator(frame._ctx.obj, frame._ctx.params)
             except Refused as exc:
-                return response(str(exc), status=1)
+                answer = response(str(exc), status=1)
+                if exc.next_command:
+                    answer["next"] = {"actor": self.actor.seat, "cmd": exc.next_command}
+                return answer
         token = active.set(frame)
         started = monotonic()
         try:
@@ -275,6 +278,8 @@ def dispatch(ctx):
             click.echo(session.original, nl=False)
         elif result["exit"]:
             click.echo(result["code"], err=True)
+            if result.get("next", {}).get("cmd"):
+                click.echo(result["next"]["cmd"], err=True)
         for note in session.notes:
             click.echo(f"[{note['source']}] {note['text']}", err=True)
         for step in session.events:

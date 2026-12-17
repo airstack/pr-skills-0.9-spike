@@ -57,6 +57,8 @@ class Root(CatalogGroup):
         from .core.invocation.mount import prepare
 
         ctx.meta["source_root"] = source_root(args)
+        if args[:2] == ["protocol", "files"] and ctx.params.get("operator"):
+            ctx.meta["source_root"] = "setup"
         ctx.meta["inspection"] = args[:2] in (
             ["state", "describe"],
             ["state", "export"],

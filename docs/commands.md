@@ -18,7 +18,7 @@ before acting on `data`.
 | `effect` | `prepare`, `status`, `reconcile` | Reserve a manual external action, then record the destination's proof. |
 | `decision` | `ask`, `answer`, `status`, `close`, `escalate` | Track revision-specific questions and rulings. |
 | `handoff` | `begin`, `inventory`, `disable`, `bind`, `attest`, `complete`, `abort` | Replace one receiver while its work stays frozen. |
-| `protocol` | `current`, `complete` | Record the protocol generation and digest for this execution. |
+| `protocol` | `files`, `current`, `complete` | Read the [required pages](scheduler.md#required-reads) and verify completion for this execution. |
 | `retention` | `preview`, `apply` | Inspect cleanup of terminal work and confirm the exact preview digest. |
 
 ## Assign work offline

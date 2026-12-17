@@ -6,6 +6,22 @@ owner and one exclusive reservation per issue or PR. The
 Both use the [operation API](contracts.md). Receipts alone cannot grant
 a retry. Each planner checks current scope, authority and restrictions.
 
+## Required reads
+
+In a checkout with installed skills, a bound merger runs
+`aos protocol files pr-merger`, reads the returned pages, then runs the
+printed `aos protocol complete` command. A preview with `--operator`
+shows the pages before enrollment and gives no completion command.
+
+The primary checkout supplies the locked role skill first. In
+`.aos-pr-skills/config/config.json`, `roles.merger.requiredReads` or the
+fallback `roles.*.requiredReads` can add repository Markdown paths or a
+specific section such as `policy.md#Landing`. Use `@builtin` for the role
+skill and `@runbook` for `.aos-pr-skills/policy/merger.md`. On a changed
+page or new execution, repeat the read and completion steps. The receipt
+stores the digest for that execution. It cannot prove comprehension.
+Development runtimes without paired skills keep the offline receipt API.
+
 ## Walk through a local assignment
 
 Use a fresh offline workspace. The explicit observation substitutes for

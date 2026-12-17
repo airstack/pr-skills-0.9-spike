@@ -2,6 +2,7 @@
 
 from aos.core.api import Context, Refused
 from aos.core.identity import check_frozen
+from aos.plugins.protocol import require
 from aos.plugins.rounds.rules import require_provider
 
 from . import selection
@@ -45,6 +46,8 @@ def enqueue(ctx: Context, request: Enqueue) -> dict:
 def _grant_parties(
     ctx: Context, request: Claim | Begin, merger: str, execution: str
 ) -> str:
+    if ctx.actor.role == "merger":
+        require(ctx)
     row = ctx.get(f"landing/pr/{request.pr}") or {}
     if row.get("phase") != "queued" or row.get("head") != request.head:
         raise Refused("landing.not_queued")

@@ -2,6 +2,7 @@ import click
 
 from .complete import complete
 from .current import current
+from .files import files
 
 
 @click.group()
@@ -15,6 +16,7 @@ def protocol():
 
 for subcommand in (
     current,
+    files,
     complete,
 ):
     protocol.add_command(subcommand)
