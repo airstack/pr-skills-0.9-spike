@@ -41,6 +41,17 @@ class Protocol(PublicationFixture):
         self.page = self.home / "policy.md"
         self.page.write_text("# Landing\nCheck CI\n# Other\nUnrelated")
 
+    def test_queue_and_local_policy(self):
+        root = self.operator.store.directory
+        self.assertEqual(pages.load(root, "queue"), ())
+        (self.home / ".aos-pr-skills/config/config.local.json").write_text(
+            json.dumps({"roles": {"merger": {"requiredReads": ["policy.md#Local"]}}})
+        )
+        self.page.write_text("## Local ##\nRead this.\n## Other\n")
+        self.assertEqual(
+            pages.load(root, "merger")[-1].text, "## Local ##\nRead this.\n"
+        )
+
     def invoke(self, *cmd, code=0):
         args = [
             "--repo-root",

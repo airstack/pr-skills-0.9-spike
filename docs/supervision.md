@@ -139,3 +139,12 @@ observation keeps its original timestamp. Real source errors use bounded
 exponential backoff. A disconnected client attempts to reconnect within
 its original deadline plus startup allowance. Explicit shutdown returns
 exit 2 to a blocked background client with a manual check instruction.
+
+## Repair a stopped watcher
+
+Run `aos --operator service watcher repair` to inspect the registration.
+If the process has stopped and the marker remains, repeat with
+`--generation ID --revision N --force` using the values just returned.
+Repair requires the owner lock to be free and the registration to be
+unchanged. It preserves pending deliveries. The next watch can start a
+fresh service.

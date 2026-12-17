@@ -22,6 +22,17 @@ page or new execution, repeat the read and completion steps. The receipt
 stores the digest for that execution. It cannot prove comprehension.
 Development runtimes without paired skills keep the offline receipt API.
 
+### Migrating required reads from 0.8
+
+The spike changes the default reading list. In 0.8, `@builtin` could
+expand to protocol sections, references and a runbook. In this runtime it
+means only the role skill. Before switching, explicitly add the protocol
+pages, references and `@runbook` that each role still needs. Check the
+result with `aos --operator protocol files pr-merger`. A matching
+`requiredReads` list in `config.local.json` takes precedence over
+`config.json`. Each file checks the exact role before the wildcard.
+Queue identities have no required role skill.
+
 ## Walk through a local assignment
 
 Use a fresh offline workspace. The explicit observation substitutes for

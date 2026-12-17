@@ -37,7 +37,7 @@ def section(body, heading):
         if title := re.match(r" {0,3}(#{1,6})\s+(.+)", line):
             if level and len(title[1]) <= level and end is None:
                 end = index
-            if title[2].strip() == heading:
+            if re.sub(r"\s+#+\s*$", "", title[2]).strip() == heading:
                 if start is not None:
                     raise Refused("protocol.ambiguous_heading")
                 start, level = index, len(title[1])
@@ -47,9 +47,16 @@ def section(body, heading):
 
 
 def required(home, role):
-    config = file_at(home, ".aos-pr-skills/config/config.json")
+    for filename in ("config.local.json", "config.json"):
+        if (names := configured(home, role, filename)) is not None:
+            return names
+    return []
+
+
+def configured(home, role, filename):
+    config = file_at(home, ".aos-pr-skills/config/" + filename)
     if not config.exists():
-        return []
+        return None
     policy = msgspec.json.decode(config.read_bytes(), type=dict)
     roles = policy.get("roles", {})
     if not isinstance(roles, dict):
@@ -65,7 +72,7 @@ def required(home, role):
             ):
                 raise Refused("protocol.invalid_policy")
             return names
-    return []
+    return None
 
 
 def load(root, role):
@@ -79,7 +86,9 @@ def load(root, role):
         skill = f".agents/skills/pr-{role}/SKILL.md"
         if not tag and not file_at(home, skill).exists():
             return ()
-        names = [skill, *required(home, role)]
+        # Queue is a coordination identity without a distributed role skill.
+        names = [] if role == "queue" and skill not in locked else [skill]
+        names.extend(required(home, role))
         pages = []
         for name in dict.fromkeys(names):
             if name == "@builtin":
