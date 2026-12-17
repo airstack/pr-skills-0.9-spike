@@ -4,6 +4,7 @@ from typing import Literal
 
 from aos.core.api import Name, Wire
 from aos.core.types import Head, Number
+from aos.plugins.rounds.contracts import Branch, RepositoryID
 
 
 class Enqueued(Wire):
@@ -53,8 +54,15 @@ class Publication(Wire):
     generation: Number
     remaining_ms: Number
     effect: Name | None
+    target: Branch
+    repository_id: RepositoryID
+    head: Head
     merge_sha: Head | None = None
     open_issues: tuple[Number, ...] = ()
+
+
+class Observed(Wire):
+    verified: bool
 
 
 class Validated(Wire):

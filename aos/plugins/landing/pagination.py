@@ -39,7 +39,7 @@ def query(active):
     return f"""
     query Landing({",".join(args)}) {{
       repository(owner:$org, name:$repo) {{
-        nameWithOwner defaultBranchRef {{name}}
+        id nameWithOwner defaultBranchRef {{name}}
         pullRequest(number:$pr) {{
           {HEADER}
           {" ".join(parts.values())}
@@ -106,7 +106,7 @@ def _split(row, active):
     return header, pages
 
 
-def read(forge, pr, head):
+def read(forge, pr, head, *, repository_id=None):
     """Return one complete view. Replay long reads in reverse, first page last."""
     org, repo = forge.repo.split("/")
     deadline = monotonic() + MAX_SECONDS
@@ -143,6 +143,8 @@ def read(forge, pr, head):
         remote, fingerprint = fetch(payload)
         verify.append((payload, fingerprint))
         row = remote["pullRequest"]
+        if repository_id is not None and remote["id"] != repository_id:
+            raise Refused("landing.destination_mismatch")
         if (
             remote["nameWithOwner"].lower() != forge.repo
             or type(row["number"]) is not int

@@ -131,13 +131,21 @@ class Context:
     """An optimistic read set and staged mutations for one logical operation."""
 
     def __init__(
-        self, actor: Actor, now_ms: int, read: Callable, scan=None, *, production=False
+        self,
+        actor: Actor,
+        now_ms: int,
+        read: Callable,
+        scan=None,
+        *,
+        production=False,
+        repository_id=None,
     ):
         self.actor = actor
         self.now_ms = now_ms
         self._read = read
         self._scan = scan
         self.production = production
+        self.repository_id = repository_id
         self.provider = False
         self.valid_until_ms = None
         self.ranges = {}

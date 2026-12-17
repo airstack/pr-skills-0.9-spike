@@ -12,5 +12,5 @@ def describe(workspace):
     Example
       aos state describe
     """
-    with workspace.authority() as authority:
+    with workspace.authority(readonly=workspace.managed) as authority:
         emit(authority.state.describe())

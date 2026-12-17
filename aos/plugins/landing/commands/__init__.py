@@ -11,6 +11,7 @@ from .ready import ready
 from .reconcile import reconcile
 from .release import release
 from .renew import renew
+from .run import run
 from .select import select
 from .status import status
 from .withdraw import withdraw
@@ -33,6 +34,7 @@ for command in (
     incident,
     claim,
     renew,
+    run,
     advance,
     begin,
     merge,

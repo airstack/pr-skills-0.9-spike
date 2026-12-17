@@ -94,11 +94,19 @@ def classify(ctx, p):
     key = f"classification/{p.pr}"
     old = ctx.get(key) or {}
     evidence = p.evidence
+    if ctx.production and (
+        not evidence.target
+        or not evidence.repository_id
+        or evidence.repository_id != ctx.repository_id
+    ):
+        raise Refused("review.destination_mismatch")
     values = minimum(p)
     body = dict(
         owner=p.owner,
         head=evidence.head,
         base=evidence.base,
+        target=evidence.target,
+        repository_id=evidence.repository_id,
         issues=sorted(evidence.issues),
         **values,
     )

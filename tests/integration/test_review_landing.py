@@ -226,6 +226,20 @@ class ReviewLanding(unittest.TestCase):
 
 class FakeForge:
     repo = "example/project"
+    target = "main"
+    default = "main"
+    repository_id = "node"
+
+    def base(self):
+        return {
+            "ref": self.target,
+            "sha": BASE,
+            "repo": {
+                "full_name": self.repo,
+                "node_id": self.repository_id,
+                "default_branch": self.default,
+            },
+        }
 
     def __init__(self):
         self.reads = 0
@@ -235,12 +249,17 @@ class FakeForge:
     def api(self, path):
         from base64 import b64encode
 
+        if "/git/ref/heads/" in path:
+            branch = path.split("/git/ref/heads/")[1]
+            return {"ref": f"refs/heads/{branch}", "object": {"sha": BASE}}
         if "/contents/" in path:
             raw = (
                 b'AOS_REVIEW_FINDINGS_ONLY="security"'
                 if "pr-skills.env" in path
                 else b"compiled policy"
             )
+            if "pr-skills.env" in path and getattr(self, "allowed", None):
+                raw += f'\nAOS_BASE_BRANCH="{self.allowed}"'.encode()
             return {
                 "type": "file",
                 "encoding": "base64",
@@ -267,7 +286,7 @@ class FakeForge:
                 "labels": [],
                 "changed_files": 101,
                 "head": {"sha": head},
-                "base": {"sha": BASE},
+                "base": self.base(),
                 "body": "Review depth: 2 reads\nOther detail",
             }
         raise AssertionError(path)
@@ -348,10 +367,16 @@ class MergeForge(FakeForge):
         return row
 
     def api(self, path, body=None, *, method=None):
-        if path == f"repos/{self.repo}/git/ref/heads/main":
+        if path == f"repos/{self.repo}/git/ref/heads/{self.target}":
             return {
-                "ref": "refs/heads/main",
-                "object": {"sha": getattr(self, "branch_tip", self.row["baseRefOid"])},
+                "ref": f"refs/heads/{self.target}",
+                "object": {
+                    "sha": getattr(
+                        self,
+                        "branch_tip",
+                        getattr(self, "row", {}).get("baseRefOid", BASE),
+                    )
+                },
             }
         if method == "PUT":
             assert path == f"repos/{self.repo}/pulls/7/merge"
@@ -368,6 +393,7 @@ class MergeForge(FakeForge):
                 "number": 7,
                 "head": {"sha": HEAD},
                 "merged": True,
+                "base": self.base(),
                 "state": "closed",
                 "merge_commit_sha": "9" * 40,
             }
@@ -376,7 +402,8 @@ class MergeForge(FakeForge):
                 "data": {
                     "repository": {
                         "nameWithOwner": self.repo,
-                        "defaultBranchRef": {"name": "main"},
+                        "id": self.repository_id,
+                        "defaultBranchRef": {"name": self.default},
                         "pullRequest": self.page(body),
                     }
                 }
@@ -392,7 +419,7 @@ class MergeForge(FakeForge):
             "isDraft": False,
             "headRefOid": HEAD,
             "baseRefOid": BASE,
-            "baseRefName": "main",
+            "baseRefName": self.target,
             "mergeable": "MERGEABLE",
             "mergeStateStatus": "CLEAN",
             "reviewDecision": "APPROVED",
@@ -442,6 +469,7 @@ class MergeForge(FakeForge):
 
 class PublicationFixture(unittest.TestCase):
     prs = (7,)
+    forge_type = MergeForge
 
     def setUp(self):
         import os
@@ -463,7 +491,7 @@ class PublicationFixture(unittest.TestCase):
         import subprocess
 
         subprocess.run(["git", "init", "-q", "--bare", directory.parent], check=True)
-        self.forge = MergeForge()
+        self.forge = self.forge_type()
         enrollment.initialize(directory, self.forge.repo, "node", registry(), decode)
         self.operator = operator = stack.enter_context(connect(directory))
 
@@ -619,10 +647,21 @@ class BatchPublication(PublicationFixture):
             "generation": 1,
             "merge_sha": "9" * 40,
             "next_pr": 8,
+            "target": "main",
+            "repository_id": "node",
             "next_head": HEAD,
             "next_plan": self.plans[8],
             "evidence": self.evidence,
         }
+        for key, value, code in (
+            ("target", "retargeted", "landing.destination_mismatch"),
+            ("repository_id", "another", "landing.destination_mismatch"),
+            ("merge_sha", "e" * 40, "landing.commit_mismatch"),
+        ):
+            self.assertEqual(
+                self.root.provider_call("landing.advance", {**args, key: value}).code,
+                code,
+            )
         hold = {"action": "merge", "pr": 8, "token": "incident"}
         self.ok(self.operator, "control.hold", **hold)
         self.assertEqual(
@@ -745,7 +784,14 @@ class Publication(PublicationFixture):
         self.assertEqual(
             self.root.provider_call(
                 "landing.reconcile",
-                {"pr": 7, "head": HEAD, "generation": 1, "outcome": "open"},
+                {
+                    "pr": 7,
+                    "head": HEAD,
+                    "generation": 1,
+                    "outcome": "open",
+                    "target": "main",
+                    "repository_id": "node",
+                },
             ).code,
             "landing.wait_for_expiry",
         )
@@ -756,6 +802,8 @@ class Publication(PublicationFixture):
             head=HEAD,
             generation=1,
             outcome="merged",
+            target="main",
+            repository_id="node",
             merge_sha="9" * 40,
         )
         self.assertEqual(

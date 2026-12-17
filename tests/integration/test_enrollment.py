@@ -255,6 +255,101 @@ esac
             self.assertFalse(root.exists())
             old.unlink()
 
+    def test_compatible_artifacts_can_overlap_without_pausing(self):
+        import fcntl
+        import json
+
+        from aos import bundle
+        from aos.sdk import connect
+
+        root = location(self.primary)
+        args = ["--repo-root", str(self.primary), "--operator"]
+        artifact = self.base / "runtime.sha256"
+        self.enterContext(
+            patch("aos.core.registry.__file__", str(self.base / "core/registry.py"))
+        )
+        self.addCleanup(bundle.registry.cache_clear)
+        artifact.write_text("a" * 64)
+        bundle.registry.cache_clear()
+        self.run_cli(*args, "fleet", "init", "--repo", "example/project")
+        older = self.enterContext(connect(root))
+        self.assertTrue(older.registry.writer.endswith("a" * 64))
+
+        # A live watcher, outstanding landing and a new package digest should
+        # not require a contract transition, even for the first new call.
+        lock = self.enterContext((root / "owner.lock").open("a"))
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        with older.store.db as db:
+            db.execute(
+                "INSERT INTO resource VALUES('landing/lease',1,?)",
+                (b'{"phase":"uncertain","pr":1}',),
+            )
+        before = older.state.describe()
+        artifact.write_text("b" * 64)
+        bundle.registry.cache_clear()
+        newer = self.enterContext(connect(root))
+        self.assertTrue(newer.registry.writer.endswith("b" * 64))
+        self.assertEqual(older.registry.pin, newer.registry.pin)
+        self.assertEqual(
+            inspect(root, newer.registry.pin), ("example/project", "R_123")
+        )
+        status = json.loads(self.run_cli(*args, "fleet", "upgrade"))
+        self.assertEqual(status["action"], "unchanged")
+        self.assertEqual(older.state.describe(), before)
+        self.assertEqual(
+            newer.call("control.hold", {"token": "test", "pr": 7}).code,
+            "committed",
+        )
+        self.assertEqual(
+            older.call("control.release", {"token": "test", "pr": 7}).code,
+            "committed",
+        )
+        self.assertEqual(
+            older.state.read("landing/lease")[1], b'{"phase":"uncertain","pr":1}'
+        )
+
+    def test_incompatible_semantics_require_explicit_transition(self):
+        from aos import bundle
+        from aos.core.upgrade import change
+        from aos.sdk import connect
+
+        root = location(self.primary)
+        args = ["--repo-root", str(self.primary), "--operator"]
+        self.run_cli(*args, "fleet", "init", "--repo", "example/project")
+        older = self.enterContext(connect(root))
+        self.addCleanup(bundle.registry.cache_clear)
+        with patch("aos.core.registry.WRITER_CONTRACT", "aos.2"):
+            bundle.registry.cache_clear()
+            newer = self.enterContext(connect(root))
+            self.assertEqual(newer.registry.writer, older.registry.writer)
+            self.assertNotEqual(newer.registry.pin, older.registry.pin)
+            with self.assertRaisesRegex(Refused, "writer_pin_mismatch"):
+                inspect(root, newer.registry.pin)
+            self.assertEqual(
+                newer.call("control.hold", {"token": "test"}).code,
+                "writer_pin_mismatch",
+            )
+            with self.assertRaisesRegex(Refused, "pause_required"):
+                change(root, newer.registry)
+            self.assertEqual(older.state.describe()["rev"], 0)
+
+    def test_unsupported_storage_cannot_be_relabelled(self):
+        import sqlite3
+
+        from aos import bundle
+        from aos.core.upgrade import change
+
+        root = location(self.primary)
+        args = ["--repo-root", str(self.primary), "--operator"]
+        self.run_cli(*args, "fleet", "init", "--repo", "example/project")
+        db = sqlite3.connect(root / "state.sqlite")
+        self.addCleanup(db.close)
+        with db:
+            db.execute("UPDATE enrollment SET format=2")
+        with self.assertRaisesRegex(Refused, "enrollment_mismatch"):
+            change(root, bundle.registry())
+        self.assertEqual(db.execute("SELECT format FROM enrollment").fetchone(), (2,))
+
     def test_pin_migration_preserves_obligations_and_fences_old_writer(self):
         from types import SimpleNamespace
 

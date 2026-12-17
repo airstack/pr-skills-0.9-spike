@@ -1,6 +1,6 @@
 # Review and landing
 
-Run `aos review --help` and `aos landing --help` in the [enrolled
+Run `aos pr review --help` and `aos pr landing --help` in the [enrolled
 checkout](managed.md). Each role uses its own seat and execution. The
 [scheduler](scheduler.md) must have dispatched the assignment, reserved
 its PR and linked issues, and observed the current open head. Only a
@@ -8,25 +8,26 @@ its PR and linked issues, and observed the current open head. Only a
 
 ## One review round
 
-1. The root runs `review classify` with the owner, exact head, class,
+1. The root runs `pr review classify` with the owner, exact head, class,
    reader counts and every assigned issue. The GitHub reader checks the
    head and base before and after gathering files, renames, priorities,
    policy and review depth. The resulting classification can raise the
    requested minimums. Use the returned counts and classification ID.
-2. The owner runs `review plan` with that classification, the implementer,
+2. The owner runs `pr review plan` with that classification, the implementer,
    one `--reader` per regular reader and one `--cold` per cold reader.
    Supply `--package` for regular readers and `--cold-package` for the
    independent full read. A review-only assignment may omit the implementer.
    Replacements name the prior plan with
    `--previous`. The plan binds reviewer identities, executions and
    package digests. A retired contributor remains ineligible to review.
-3. Each reader runs `review attest` with its own copy of the package.
+3. Each reader runs `pr review attest` with its own copy of the package.
    A blocking verdict requires at least one finding. A clean regular
    round wakes the cold readers. A blocked head needs a new head.
-4. The owner runs `review verify` against fresh evidence. For signoff use
-   `tag signoff` on the same plan. Only `--publish` posts the comment.
-   A changed head, policy, file list, priority, issue set or meaningful
-   review depth invalidates the evidence. Classify again and replace
+4. The owner runs `pr review verify` against fresh evidence. For signoff use
+   `pr publish signoff` on the same plan. Only `--publish` posts the comment.
+   A changed head, destination repository or branch, landing eligibility,
+   policy, file list, priority, issue set or meaningful review depth
+   invalidates the evidence. Classify again and replace
    the plan before proceeding.
 
 The package reader expects the first line to start with
@@ -42,14 +43,14 @@ other PRs to merge first. Cycles are refused. Withdrawing a prerequisite
 does not satisfy it. An unchanged enqueue keeps its place. A new head,
 plan or dependency set goes to the tail.
 
-Any root can run `aos landing ready --limit 4` to inspect availability.
+Any root can run `aos pr landing ready --limit 4` to inspect availability.
 The queue considers PRs in arrival order and skips work that is held,
 stale, missing owner signoff, waiting on a ruling or dependency, or
 blocked by the current scheduler snapshot. Refresh the scheduler when
 its evidence expires. Ready lists are hints. The claim reads fresh GitHub
 inputs and the publication checks still apply.
 
-Run `aos landing select --limit 4` to persist an offer and notify the
+Run `aos pr landing select --limit 4` to persist an offer and notify the
 selected root. Other roots see `other`. An offer names one root execution
 and expires in sixty seconds. The worker reminds the queued roots once
 on expiry. Any root can then select again, moving the silent root behind
@@ -57,9 +58,9 @@ others. A live grant never rotates this way. Pass the offer's `--ticket`
 to claim. A direct claim with no outstanding offer must still take the
 first eligible PR.
 
-When main breaks, the director or operator runs
-`aos landing incident 42 --active --after-revision 0` with the repair
-issue and the revision from `landing ready`. Only a PR with that primary
+When the integration branch breaks, the director or operator runs
+`aos pr landing incident 42 --active --after-revision 0` with the repair
+issue and the revision from `pr landing ready`. Only a PR with that primary
 issue and a verified link remains eligible. Clear it with the same issue,
 `--clear` and the new revision. The merger checks again before publication.
 
@@ -67,17 +68,17 @@ issue and a verified link remains eligible. Clear it with the same issue,
 
 | Actor | Command | Required evidence |
 | --- | --- | --- |
-| Owner | `landing enqueue` | Current verification, plan and primary issue |
-| Operator | `landing gates` | Explicit approval for configured checks and resolved public history, when present |
-| Root | `thread guard` | Merger and root execution with current thread clearance |
-| Root | `landing claim` | Fresh evidence, named merger execution and last generation, initially zero |
-| Merger | `landing merge` | Plan, head, generation, issues, public owner signoff and live clearance |
+| Owner | `pr landing enqueue` | Current verification, plan and primary issue |
+| Operator | `pr landing gates` | Explicit approval for configured checks and resolved public history, when present |
+| Root | `pr landing guard` | Merger and root execution with current thread clearance |
+| Root | `pr landing claim` | Fresh evidence, named merger execution and last generation, initially zero |
+| Merger | `pr landing merge` | Plan, head, generation, issues, public owner signoff and live clearance |
 | Supervisor | `seat.retire` through the verified shutdown path | Stopped merger execution |
-| Root or operator | `landing reconcile` | Exact destination head, outcome and lease generation |
+| Root or operator | `pr landing reconcile` | Exact destination head, outcome and lease generation |
 
 Use `--issue` for every assigned issue on each GitHub read. Select the
 same primary issue at enqueue. Pass `--after-generation` to claim after
-the first grant. Read `landing status PR` to inspect the grant. A grant
+the first grant. Read `pr landing status PR` to inspect the grant. A grant
 lasts sixty seconds. A merge needs over twenty seconds of remaining
 clearance, lease and observation freshness.
 
@@ -86,11 +87,11 @@ grant **before the first merge attempt**. Allow time for a fresh GitHub
 read and the local commit before the existing deadline.
 
 ```sh
-aos landing renew 7 --repo org/repo --head HEAD --issue 42 --plan ID \
+aos pr landing renew 7 --repo org/repo --head HEAD --issue 42 --plan ID \
     --generation 1 --after-renewal 0
 ```
 
-Use the `renewals` counter from `landing status PR`. It starts at zero for
+Use the `renewals` counter from `pr landing status PR`. It starts at zero for
 each generation. An intentional renewal resets the window to sixty seconds
 and leaves the generation, batch and receiver unchanged. Retry a lost reply
 with the **same** counter. That retry returns the time still left. An older
@@ -98,34 +99,38 @@ counter, changed queue priority, hold, expired grant or uncertain outcome
 stops renewal. Thread clearance and local gate evidence expire separately.
 Renewal never changes a head or grants an exception for failing CI.
 
-Without `--publish`, `landing merge` checks readiness and performs no
+Without `--publish`, `pr landing merge` checks readiness and performs no
 write. With it, the authority records one outstanding effect and moves
 the lease to uncertain before one SHA-pinned GitHub merge request. The
-merger checks the returned commit and reports any issues still open.
-A transport failure leaves the effect outstanding. Never resubmit it.
+merger reads the PR again to verify the repository ID, branch, head and
+returned commit. The grant records the receipt and any issues still open.
+GitHub can change the base during the request despite the head check.
+An unexpected destination or commit leaves the grant unresolved and
+blocks advancement. The supervisor must confirm the actual destination
+during reconciliation. A transport failure leaves the effect outstanding. Never resubmit it.
 Stop the merger, confirm shutdown, then reconcile. An open PR cannot
 clear that effect before lease expiry. A mismatched head or ambiguous
 destination leaves the grant blocked for investigation. Expiry alone
-never frees the grant. The separate `landing begin` command is a
+never frees the grant. The separate `pr landing begin` command is a
 simulation step and is unnecessary for publication.
 
 If the merger stops before any attempt, verify its retirement and run
-`landing release PR --head HEAD --generation N`. This leaves the PR queued
-and permits cleanup even if the branch moved. Use `landing withdraw` for
+`pr landing release PR --head HEAD --generation N`. This leaves the PR queued
+and permits cleanup even if the branch moved. Use `pr landing withdraw` for
 the original queued head and plan before replacing or abandoning it.
 Once an attempt starts only verified reconciliation can release the grant.
 
 ## One delegated merger for several PRs
 
 Pass `--limit N` to **claim** to bound the batch from 1 to 32 (default 1).
-Read `landing ready` for the claimed batch. It ends at the first eligible
+Read `pr landing ready` for the claimed batch. It ends at the first eligible
 PR of another root. Only the first PR holds a grant.
 
 After a successful merge, the same supervisor may run the following
 before expiry, using the previous PR and the **next** PR's assigned issues.
 
 ```sh
-aos landing advance 7 --head HEAD --generation 1 --repo org/repo \
+aos pr landing advance 7 --head HEAD --generation 1 --repo org/repo \
     --next-pr 8 --next-head SHA --next-plan PLAN --issue 42
 ```
 
@@ -134,16 +139,29 @@ review and queue order. One transaction confirms the previous effect and
 grants a new generation to the same running merger. The batch may shrink.
 Each PR requires its own thread clearance and publication checks. A hold,
 changed plan, expiry or failed verification leaves the previous grant
-in place. If a reply is lost, inspect `landing ready` and `landing status`
+in place. If a reply is lost, inspect `pr landing ready` and `pr landing status`
 before acting. On a blocked advance or at the end of the batch, stop the
 child and use the normal reconciliation procedure.
 
-## Landing against an advanced default branch
+## Selecting and verifying the landing branch
 
-The review package covers the diff from the merge base. Landing reads
-policy at the PR’s reported base tip and checks the reviewed head again.
-The REST and GraphQL views of the base must both agree with a direct
-read of the default branch ref. A mismatch stops landing. A clean PR
+By default the fleet lands on the repository’s GitHub default branch.
+To select another integration branch, set `AOS_BASE_BRANCH="development"`
+in the default branch’s committed `.aos-pr-skills/config/pr-skills.env`.
+Only the selected branch can land. Other PRs can still be reviewed using
+the default branch policy. A branch cannot select itself through a change
+to its own policy file. Changing a PR’s base requires fresh review even
+when both branches point to the same commit.
+
+For an approved destination, use that branch’s review and gate policy.
+The review package covers the diff from the merge base. The REST and
+GraphQL views of the base must both agree with the current target ref.
+Recheck the default branch ref too when it selects another branch.
+A non-default merge can leave assigned issues open. Keep explicit closing
+intent for every assigned issue even if GitHub omits its closing reference.
+The merger reports actual issue states after publication.
+
+A mismatch stops landing. A clean PR
 can land after an unrelated PR advances the branch. GitHub must still
 report `MERGEABLE` and `CLEAN`, with the expected closing intent, signoff,
 local gates and no unresolved reviews.
@@ -174,7 +192,7 @@ updates a branch, even with `AOS_GENERATED_CI="yes"`. With
 
 ## Local checks before the grant
 
-Run `landing gates` after enqueue and before claim when local checks
+Run `pr landing gates` after enqueue and before claim when local checks
 or resolved public holds or findings are present. The preview includes
 the PR head, trusted base, signoff digest, concrete argument lists and
 resolution IDs. Inspect the named commands, PR code and resolution
@@ -182,12 +200,12 @@ comments. Only a local operator can accept the preview. This approval
 allows the runner to execute PR code. Never approve an untrusted head.
 
 ```sh
-aos --repo-root . --operator landing gates 7 --repo org/repo --head HEAD --issue 42 --plan ID
+aos --repo-root . --operator pr landing gates 7 --repo org/repo --head HEAD --issue 42 --plan ID
 ```
 
 Repeat with `--approve KEY` using that preview's `gate_key`. The adapter
 reads the destination again and refuses any change to the plan. The
-check result expires in one hour or when the default branch tip changes.
+check result expires in one hour or when the target branch tip changes.
 A new attempt immediately invalidates any previous success. Long runs
 may require refreshing the scheduler before recording a result.
 No watcher runs local commands.

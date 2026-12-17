@@ -8,6 +8,10 @@ import msgspec
 
 from .api import Name, Wire, encode
 
+# Bump this for incompatible state semantics not expressible in the operation
+# schemas. Runtime package hashes identify builds, not the writer contract.
+WRITER_CONTRACT = "aos.1"
+
 
 class Config(Wire):
     aos: Literal[1]
@@ -67,6 +71,8 @@ class Registry:
         if len(services) != len(config.services) or dict(services) != config.services:
             raise ValueError("service binding mismatch")
         artifact = Path(__file__).resolve().parents[1] / "runtime.sha256"
+        # The installed writer label also appears in migration artifacts.
+        # Its format is independent of future state-contract changes.
         self.writer = "aos.1"
         if artifact.exists():
             checksum = artifact.read_text().strip()
@@ -75,7 +81,9 @@ class Registry:
             ):
                 raise ValueError("invalid runtime digest")
             self.writer += "-" + checksum
-        self.pin = digest(self.describe())
+        # Keep diagnostics and migration fencing bound to the exact installed
+        # bytes. Only the contract participates in shared-state admission.
+        self.pin = digest({**self.describe(), "writer": WRITER_CONTRACT})
 
     def describe(self):
         return {

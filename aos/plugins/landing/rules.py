@@ -110,6 +110,11 @@ def claim(ctx: Context, request: Claim) -> dict:
             "granted_ms": ctx.now_ms,
             "renewals": 0,
             "plan": request.plan,
+            "target": request.evidence.target if request.evidence else None,
+            "repository_id": request.evidence.repository_id
+            if request.evidence
+            else None,
+            "issues": sorted(request.evidence.issues) if request.evidence else [],
         },
     )
     ctx.notify(f"seat/{request.merger}", "landing.granted", f"pr/{request.pr}")
@@ -231,6 +236,20 @@ def _finish(ctx, request, lease):
     merged = request.outcome == "merged"
     if request.outcome == "unknown" or merged != (request.merge_sha is not None):
         raise Refused("landing.evidence_required")
+    if ctx.production and (
+        not request.target
+        or request.target != lease.get("target")
+        or not request.repository_id
+        or request.repository_id != lease.get("repository_id")
+        or request.repository_id != ctx.repository_id
+    ):
+        raise Refused("landing.destination_mismatch")
+    observed = lease.get("observed") or lease.get("receipt")
+    if observed and (
+        not merged
+        or request.merge_sha != observed.get("reply_sha", observed["merge_sha"])
+    ):
+        raise Refused("landing.commit_mismatch")
     key = f"landing/pr/{request.pr}"
     row = ctx.get(key)
     if not row or row.get("head") != request.head or row.get("root") != lease["root"]:
@@ -257,6 +276,8 @@ def _finish(ctx, request, lease):
             {
                 "phase": "landed",
                 "landed_ms": ctx.now_ms,
+                "target": request.target,
+                "repository_id": request.repository_id,
                 "head": request.head,
                 "merge_sha": request.merge_sha,
                 "root": row["root"],
@@ -343,7 +364,11 @@ def advance(ctx, request):
         or lease["root_execution"] != ctx.actor.execution
     ):
         raise Refused("landing.wrong_root")
-    if lease["phase"] != "uncertain" or not lease.get("effect"):
+    if (
+        lease["phase"] != "uncertain"
+        or not lease.get("effect")
+        or (ctx.production and not lease.get("receipt"))
+    ):
         raise Refused("landing.confirmation_required")
     if not lease["granted_ms"] <= ctx.now_ms < lease["expires_ms"]:
         raise Refused("landing.expired")
@@ -358,7 +383,13 @@ def advance(ctx, request):
     ):
         raise Refused("landing.outside_batch")
     previous = Reconcile(
-        request.pr, request.head, request.generation, "merged", request.merge_sha
+        request.pr,
+        request.head,
+        request.generation,
+        "merged",
+        request.merge_sha,
+        request.target,
+        request.repository_id,
     )
     _finish(ctx, previous, lease)
     result = claim(

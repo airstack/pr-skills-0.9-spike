@@ -33,16 +33,16 @@ class DomainCommands(unittest.TestCase):
     def test_all_public_domain_operations_have_commands(self):
         groups = {group.name for group in commands} | {"scheduler"}
         actual = {
-            f"{group}.{verb}"
-            for group in groups
-            for verb in cli.commands[group].commands
+            command.aos_source
+            for _, command in cli.commands.leaves()
+            if command.aos_source.partition(".")[0] in groups
         }
         expected = {
             name
             for name, op in registry().operations.items()
             if name.partition(".")[0] in groups and not op.internal
         }
-        self.assertEqual(actual, expected | {"scheduler.sync"})
+        self.assertEqual(actual, expected | {"scheduler.sync", "seat.whoami"})
 
     def test_mail_and_assignment(self):
         self.execute("seat bind d --execution d1 --role director --identity lead")
@@ -124,3 +124,45 @@ class DomainCommands(unittest.TestCase):
         for verb in ("hold", "release"):
             command = f"control {verb} maint --round second"
             self.assertEqual(self.execute(command), self.execute(command))
+
+    def test_identity_and_advisory_checks_use_current_scope(self):
+        self.execute("seat bind d --execution d1 --role director --identity lead")
+        self.execute(
+            "--as d d1 seat bind o --execution o1 --role owner --identity jo --parent d --lane dev"
+        )
+        me = self.execute("--as o o1 seat whoami")
+        self.assertEqual(
+            (me["role"], me["execution"], me["parent"]), ("owner", "o1", "d")
+        )
+        self.assertEqual(
+            self.runner.invoke(cli, ["--as", "o", "stale", "seat", "whoami"]).exit_code,
+            1,
+        )
+        self.execute("fleet hold builds --lane dev --action push")
+        self.execute("fleet hold qa --issue 42")
+        for args, expected in (
+            ("--as o o1 fleet check", {"lane/dev": ["push"]}),
+            ("--as o o1 fleet check --action commit", {}),
+            ("--as d d1 fleet check --action push", {}),
+            ("--as d d1 fleet check --issue 42", {"issue/42": ["all"]}),
+        ):
+            with self.subTest(args=args):
+                result = self.runner.invoke(cli, args.split())
+                self.assertEqual(result.exit_code, int(bool(expected)), result.output)
+                self.assertEqual(
+                    json.loads(result.output),
+                    {"clear": not expected, "blocked": expected, "advisory": True},
+                )
+        self.execute("handoff begin d t1 --execution d1 --reason rotate")
+        result = self.runner.invoke(cli, ["--as", "o", "o1", "fleet", "check"])
+        self.assertEqual(result.exit_code, 1, result.output)
+        self.assertEqual(
+            json.loads(result.output)["blocked"]["seat/o"], ["handoff.frozen"]
+        )
+
+    def test_history_distinguishes_moved_command_from_alias(self):
+        self.execute("--history fleet hold review")
+        self.execute("--history control release review")
+        page = json.loads(self.runner.invoke(cli, ["events", "read"]).output)
+        routes = [e["data"]["op"] for e in page["events"] if e["type"] == "cli.invoked"]
+        self.assertEqual(routes, ["fleet.hold", "control.release"])

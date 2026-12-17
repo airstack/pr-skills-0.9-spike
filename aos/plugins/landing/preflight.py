@@ -1,11 +1,10 @@
 """Read the GitHub gates in one bounded view. No network call holds a state lock."""
 
 import re
-from urllib.parse import quote
 
 from aos.core.api import Refused
 from aos.core.registry import digest
-from aos.plugins.rounds.github import ENV, _file
+from aos.plugins.rounds.github import ENV, _file, tip
 
 from . import asis, gates, pagination, resolutions
 
@@ -40,7 +39,7 @@ def _closed(text, repo):
     return numbers
 
 
-def closing(row, repo, expected):
+def closing(row, repo, expected, *, integration=False):
     linked = set()
     for issue in _nodes(row["closingIssuesReferences"]):
         if (
@@ -58,7 +57,14 @@ def closing(row, repo, expected):
     trailers = set()
     for node in commits:
         trailers.update(_closed(node["commit"]["message"], repo))
-    if linked != set(expected) or declared != linked or not trailers <= linked:
+    # GitHub may omit closing references when landing on a non-default
+    # integration branch. Always verify explicit intent and reject extras.
+    if (
+        declared != set(expected)
+        or not trailers <= declared
+        or not linked <= declared
+        or (not integration and linked != declared)
+    ):
         raise Refused("landing.closing_intent_mismatch")
 
 
@@ -162,7 +168,6 @@ OPTIONS = {
 }
 FIELDS = {
     *OPTIONS,
-    "AOS_BASE_BRANCH",
     "AOS_GATE_RUNNER",
     "AOS_VERIFY_CMD",
     "AOS_MERGE_NOCI_PATHS",
@@ -190,24 +195,28 @@ def policy(forge, base):
 
 def inspect(forge, pr, head, plan, view, *, details=None):
     try:
+        if not view.evidence.target_allowed:
+            raise Refused("landing.target_not_allowed")
         cfg = policy(forge, view.tip)
         need_run = asis.require_run(forge, view, cfg)
         # Read the mutable refs last. Policy and deltas above use immutable SHAs.
-        branch, row = pagination.read(forge, pr, head)
+        branch, row = pagination.read(
+            forge, pr, head, repository_id=view.evidence.repository_id
+        )
         if (
             row["state"] != "OPEN"
             or row["isDraft"] is not False
             or row["headRefOid"] != head
         ):
             raise Refused("landing.stale_head")
+        target = view.evidence.target
         if (
-            row["baseRefName"] != branch
-            or branch != cfg.get("AOS_BASE_BRANCH", branch)
+            branch != view.default
+            or row["baseRefName"] != target
             or row["baseRefOid"] != view.tip
+            or (branch != target and tip(forge, branch) != view.policy_tip)
+            or tip(forge, target) != view.tip
         ):
-            raise Refused("landing.refresh_base_and_review")
-        ref = forge.api(f"repos/{forge.repo}/git/ref/heads/{quote(branch, safe='/')}")
-        if ref["ref"] != f"refs/heads/{branch}" or ref["object"]["sha"] != view.tip:
             raise Refused("landing.refresh_base_and_review")
         ci(row, cfg.get("AOS_MERGE_CI_START") == "manual", required=need_run)
         if (
@@ -217,7 +226,7 @@ def inspect(forge, pr, head, plan, view, *, details=None):
             or row["autoMergeRequest"] is not None
         ):
             raise Refused("landing.not_ready")
-        closing(row, forge.repo, view.evidence.issues)
+        closing(row, forge.repo, view.evidence.issues, integration=branch != target)
         signed, required, proof = signoff(row, plan)
         job = gates.build(forge, view, pr, plan, signed, cfg, required, proof)
         if job:

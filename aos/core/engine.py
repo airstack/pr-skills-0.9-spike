@@ -1,6 +1,7 @@
 """One local authority for SDK and JSON callers. No transport or plugin imports."""
 
 import sqlite3
+from contextlib import contextmanager
 from time import monotonic, time_ns
 from uuid import uuid4
 
@@ -138,20 +139,43 @@ class Authority:
             ]
         )
 
-    def execute(self, request, op, params, trace, deadline, preview, plan, provider):
-        state = self.state
-        key = self.key(request, op, params)
+    def _context(self, state):
         ctx = Context(
             None,
             time_ns() // 1000000,
             state.read,
             state.scan,
             production=getattr(self.store, "production", False),
+            repository_id=getattr(self.store, "node", None),
         )
-        ctx.provider = provider
         ctx.read_pending = state.pending
         ctx.read_keys = state.keys
         ctx.read_deliveries = state.deliveries
+        return ctx
+
+    @contextmanager
+    def snapshot(self):
+        """One authenticated read for bundled workflows. Release before external I/O."""
+        if not self.store.readonly:
+            raise Refused("read_only_required")
+        with self.state.db as db:
+            db.execute("BEGIN")
+            state = State(db, self.registry.pin)
+            if (state.fleet, state.epoch) != (self.state.fleet, self.state.epoch):
+                raise Refused("wrong_fleet_or_epoch")
+            if state.pin != self.registry.pin:
+                raise Refused("writer_pin_mismatch")
+            ctx = self._context(state)
+            ctx.actor = actor_for(ctx, self.caller)
+            ctx.seat = ctx.get("seat/" + ctx.actor.seat)
+            ctx.repository = getattr(self.store, "repository", None)
+            yield ctx
+
+    def execute(self, request, op, params, trace, deadline, preview, plan, provider):
+        state = self.state
+        key = self.key(request, op, params)
+        ctx = self._context(state)
+        ctx.provider = provider
         with state.db as db:
             db.execute(
                 f"PRAGMA busy_timeout={max(0, int((deadline - monotonic()) * 1000))}"

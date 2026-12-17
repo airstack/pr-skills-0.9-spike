@@ -27,6 +27,14 @@ def check(ctx, roles, harness):
       aos setup check --role implementer --harness codex
     """
     report = readiness(ctx.obj, ctx.find_root().params.get("repo_root"), roles, harness)
+    repo = ctx.find_root().params.get("repo_root")
+    if repo and (repo / ".aos-pr-skills/config/pr-skills.json").exists():
+        from aos.core.extensions import check as candidate
+        from aos.core.invocation.mount import bundled
+
+        report["extensions"] = candidate(
+            repo, bundled(ctx.find_root().command.commands)
+        )
     emit(report)
     if not report["ready"]:
         raise click.exceptions.Exit(1)

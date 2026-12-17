@@ -17,16 +17,18 @@ export AOS_RUNTIME_CACHE="$scratch/cache"
 
 `build` accepts only a new destination. It copies the launcher, Python source,
 plugin selection, project metadata and dependency lock. The manifest lists
-each file's SHA-256. Its own digest in `runtime.sha256` participates in the
-fleet writer pin. `verify` rehashes the package and checks for extra files.
+each file's SHA-256. Its own digest in `runtime.sha256` identifies a specific
+build for preparation, diagnostics and migration fencing. `verify` rehashes
+the package and checks for extra files.
 These checks identify bytes. Trust in the source still comes from review of
 the checkout and the installed development environment.
 
 `prepare` verifies the checkout, copies runtime packages from the locked
 environment using their installed RECORD hashes, precompiles Python modules
-and checks the resulting writer pin. It publishes a private virtual environment by rename. All
-linked checkouts at this pin reuse one environment. Repeating `prepare`
-checks its files again. Use a cache outside the checkout, on the same Python
+and checks the resulting build digest. It publishes a private virtual
+environment by rename. All linked checkouts at this digest reuse one
+environment. Repeating `prepare` checks its files again.
+Use a cache outside the checkout, on the same Python
 minor version throughout. The default is `.cache/aos/runtimes` under the
 local account's home directory. A different interpreter or damaged cache
 requires a new private cache location and another prepare. The cache
@@ -42,10 +44,24 @@ Use `verify` and `prepare` for full checks outside the command path.
 
 ## Change writers on an enrolled store
 
-For a compatible database format, pause the fleet, stop the watcher and
-confirm that all previous writers and receivers have stopped. Resolve
-outstanding effects, leases and handoffs through the original runtime first.
-Prepare the target checkout. Run its launcher as an unbound local operator.
+If only the package bytes changed, prepare the new build and use it. The
+old watcher and in-flight commands can finish on the previous build. The
+director can choose to pause based on the release notes. No fleet upgrade,
+state rewrite or empty queue is required. An optional `fleet upgrade` check
+reports `unchanged` even with a running watcher and outstanding work.
+
+`aos api schema` reports two identities. The `writer` field names the exact
+build. The `pin` field identifies the shared writer contract, including
+provider selection, operation schemas, hooks and writer semantics. Bump
+`WRITER_CONTRACT` for incompatible changes to semantics that the schemas
+cannot describe. Verify the storage format separately at enrollment.
+
+Only use the following procedure if the **contract** changed and the release
+guide confirms that existing data is valid under the new contract. Installing
+the package does not perform this transition. Keep the original runtime
+available to resolve outstanding effects, leases and handoffs. For the
+explicit transition, pause the fleet and stop old writers, receivers and the
+watcher. Run the target launcher as an unbound local operator.
 
 ```sh
 .aos-pr-skills/aos --operator fleet upgrade
@@ -57,6 +73,8 @@ The apply step checks the service lock, fleet pause, exact revision and
 delivery generation together. A stale preview needs a fresh inspection.
 The authority retains the epoch, grants no new permissions and leaves the
 pause in force. A storage format change requires a separate migration.
+Earlier packaged spike builds included the artifact digest in their
+contract pin. Use the explicit transition once for these test stores.
 
 ## Skill-owned tools
 

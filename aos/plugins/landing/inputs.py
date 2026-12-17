@@ -6,7 +6,7 @@ import msgspec
 
 from aos.core.api import Name, Rev, Wire
 from aos.core.types import Head, Number
-from aos.plugins.rounds.contracts import Evidence
+from aos.plugins.rounds.contracts import Branch, Evidence, RepositoryID
 
 Limit = Annotated[int, msgspec.Meta(ge=1, le=32)]
 
@@ -61,6 +61,8 @@ class Advance(Wire):
     next_head: Head
     next_plan: Name
     evidence: Evidence
+    target: Branch
+    repository_id: RepositoryID
 
 
 class Begin(Wire):
@@ -80,6 +82,19 @@ class Reconcile(Wire):
     head: Head
     generation: Number
     outcome: Literal["open", "merged", "unknown"]
+    merge_sha: Head | None = None
+    target: Branch | None = None
+    repository_id: RepositoryID | None = None
+
+
+class Observed(Wire):
+    pr: Number
+    head: Head
+    generation: Number
+    reply_sha: Head
+    open_issues: tuple[Number, ...] | None
+    target: Branch | None = None
+    repository_id: RepositoryID | None = None
     merge_sha: Head | None = None
 
 

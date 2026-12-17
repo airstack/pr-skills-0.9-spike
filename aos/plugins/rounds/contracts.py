@@ -13,6 +13,8 @@ Hash = Annotated[
     str, msgspec.Meta(min_length=64, max_length=64, pattern="^[0-9a-f]{64}$")
 ]
 Path = Annotated[str, msgspec.Meta(min_length=1, max_length=4096)]
+Branch = Annotated[str, msgspec.Meta(min_length=1, max_length=1024)]
+RepositoryID = Annotated[str, msgspec.Meta(min_length=1, max_length=256)]
 Roster = Annotated[tuple[Name, ...], msgspec.Meta(max_length=64)]
 Disposition = Literal["approved", "nonblocking", "blocked"]
 Status = Literal["pending", "approved", "nonblocking", "blocked", "stale"]
@@ -44,6 +46,9 @@ class Evidence(Wire):
     depth: tuple[str, ...] = ()
     findings_only: tuple[Level, ...] = ()
     reports_exempt: bool = False
+    target: Branch | None = None
+    repository_id: RepositoryID | None = None
+    target_allowed: bool = False
 
 
 class Classify(Wire):

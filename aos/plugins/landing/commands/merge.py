@@ -1,6 +1,7 @@
 import click
 
 from aos.core.context import deliver
+from aos.core.invocation import active
 from aos.plugins.board.github import GitHub
 from aos.plugins.rounds.commands._shared import NUMBER, observed
 
@@ -26,9 +27,15 @@ def merge(workspace, pr, head, repo, issues, plan, generation, publish):
     if not workspace.managed:
         raise click.UsageError("use the enrolled checkout")
     workspace.verify_repository(repo)
-    with workspace.authority() as authority:
+    preview = active.get() and active.get().dry_run
+    if preview:
+        publish = False
+    with workspace.authority(readonly=bool(preview)) as authority:
         deliver(
             publish_merge(
                 authority, GitHub(repo), pr, head, issues, plan, generation, publish
             )
         )
+
+
+merge.aos_dry_run = True

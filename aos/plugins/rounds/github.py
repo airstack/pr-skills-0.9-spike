@@ -11,12 +11,13 @@ import msgspec
 from aos.core.api import Refused, encode
 from aos.core.types import Head
 
-from .contracts import Evidence, File
+from .contracts import Branch, Evidence, File, RepositoryID
 from .evidence import LEVELS, compact
 
 ENV = ".aos-pr-skills/config/pr-skills.env"
 DEFAULT_DOCS = "a289815929fd7726131bc62f087105db5de1a11eee4a795b6c6caeda67447972"
 KEYS = {
+    "AOS_BASE_BRANCH",
     "AOS_PRIORITIES",
     "AOS_REVIEW_FINDINGS_ONLY",
     "AOS_DOC_PR_REVIEW",
@@ -36,7 +37,7 @@ def _file(forge, base, path):
     return raw.decode().strip()
 
 
-def _policy(forge, base):
+def _config(forge, base):
     cfg = {}
     for line in _file(forge, base, ENV).splitlines():
         start = re.match(r"^\s*(?:export\s+)?(AOS_\w+)\b", line)
@@ -46,6 +47,10 @@ def _policy(forge, base):
         if not entry or entry[1] in cfg:
             raise Refused("review.invalid_policy")
         cfg[entry[1]] = entry[2]
+    return cfg
+
+
+def _policy(forge, base, cfg):
     priorities = cfg.get("AOS_PRIORITIES", "P0 P1 P2").split()
     restricted = sorted(set(cfg.get("AOS_REVIEW_FINDINGS_ONLY", "").split()))
     if set(restricted) - set(LEVELS):
@@ -69,7 +74,27 @@ def _labels(row):
     return labels
 
 
-def _identity(row, pr):
+def destination(row, repository):
+    base = row["base"]
+    repo = base["repo"]
+    if repo["full_name"].lower() != repository:
+        raise Refused("review.destination_mismatch")
+    return (
+        msgspec.convert(base["ref"], Branch),
+        msgspec.convert(repo["node_id"], RepositoryID),
+    )
+
+
+def tip(forge, name):
+    if any(part in ("", ".", "..") for part in name.split("/")):
+        raise Refused("review.invalid_ref")
+    ref = forge.api(f"repos/{forge.repo}/git/ref/heads/{quote(name, safe='/')}")
+    if ref["ref"] != f"refs/heads/{name}":
+        raise Refused("landing.refresh_base_and_review")
+    return msgspec.convert(ref["object"]["sha"], Head)
+
+
+def _identity(row, pr, repository):
     if row["number"] != pr or row["state"] != "open":
         raise Refused("review.closed_or_wrong_pr")
     count = row["changed_files"]
@@ -82,6 +107,8 @@ def _identity(row, pr):
         count,
         depth,
         _labels(row),
+        *destination(row, repository),
+        msgspec.convert(row["base"]["repo"]["default_branch"], Branch),
     )
 
 
@@ -92,6 +119,8 @@ class Observation:
     evidence: Evidence
     tip: str
     files: tuple[File, ...]
+    default: str
+    policy_tip: str
 
 
 def observe(forge, pr, issues, head):
@@ -103,11 +132,26 @@ def observation(forge, pr, issues, head):
     prefix = f"repos/{forge.repo}"
     path = f"{prefix}/pulls/{pr}"
     try:
-        start = _identity(forge.api(path), pr)
-        sha, base, count, depth, labels = start
+        start = _identity(forge.api(path), pr, forge.repo)
+        sha, base, count, depth, labels, target, repository_id, default = start
         if sha != head:
             raise Refused("review.stale_head")
-        policy, priorities, restricted, exempt = _policy(forge, base)
+        # The PR base cannot grant itself landing authority. Select it from
+        # the default branch policy before reading any branch-specific files.
+        policy_tip = tip(forge, default)
+        if target == default and policy_tip != base:
+            raise Refused("landing.refresh_base_and_review")
+        cfg = _config(forge, policy_tip)
+        allowed = target == (cfg.get("AOS_BASE_BRANCH") or default)
+        if allowed and target != default:
+            if tip(forge, target) != base:
+                raise Refused("landing.refresh_base_and_review")
+            cfg = _config(forge, base)
+        # Stacked and review-only PRs can still be reviewed under the default
+        # branch policy. Their base cannot override it or authorize a landing.
+        policy, priorities, restricted, exempt = _policy(
+            forge, base if allowed else policy_tip, cfg
+        )
         merge_base = msgspec.convert(
             forge.api(f"{prefix}/compare/{base}...{head}?per_page=1")[
                 "merge_base_commit"
@@ -140,12 +184,15 @@ def observation(forge, pr, issues, head):
                 raise Refused("review.issue_mismatch")
             all_labels.update(_labels(issue))
         priority = next((x for x in priorities if x in all_labels), None)
-        if _identity(forge.api(path), pr) != start:
+        if _identity(forge.api(path), pr, forge.repo) != start:
             raise Refused("review.observation_changed")
         evidence = msgspec.convert(
             {
                 "head": sha,
                 "base": merge_base,
+                "target": target,
+                "target_allowed": allowed,
+                "repository_id": repository_id,
                 "policy": policy,
                 "changed": count,
                 "summary": summary,
@@ -158,7 +205,7 @@ def observation(forge, pr, issues, head):
             },
             Evidence,
         )
-        return Observation(evidence, base, tuple(files))
+        return Observation(evidence, base, tuple(files), default, policy_tip)
     except (ValueError, KeyError, TypeError, AttributeError) as exc:
         raise Refused("review.invalid_observation") from exc
 

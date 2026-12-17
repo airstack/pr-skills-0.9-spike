@@ -66,7 +66,7 @@ def instrument(callback, name):
             record(
                 workspace,
                 str(root),
-                name,
+                getattr(ctx.command, "aos_history_name", name),
                 stamp,
                 status,
                 (monotonic_ns() - start) // 1000,
