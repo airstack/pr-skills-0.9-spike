@@ -1,5 +1,7 @@
 # AOS on one machine
 
+Proposed 0.9 changes are in the [CLI and repository plugin design](docs/specs/0.9-cli/README.md). Examples there describe the target behavior.
+
 A Git common directory selects one enrolled fleet. Its authority lives in
 `aos/state.sqlite`. Each checkout supplies a pinned runtime. A trusted
 local operator enrolls a host and repository. Seat commands specify the
